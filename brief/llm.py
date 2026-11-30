@@ -50,11 +50,12 @@ def _strip_fences(s: str) -> str:
     return s
 
 
-def enrich(items: list[dict], settings) -> list[dict]:
+def enrich(items: list[dict], settings, batch_size: int = 30) -> list[dict]:
     """批量做摘要/分类/重要度。降级时保留原 title，分类走规则。
 
     items: fetch 出的标准化条目（已过窗口过滤）
     返回：附加 category / summary / importance / is_econ 字段的列表
+    分批调用(每批30条),避免单次请求过大/超时。
     """
     if not items:
         return []
@@ -62,6 +63,15 @@ def enrich(items: list[dict], settings) -> list[dict]:
         log.info("未配置 LLM_API_KEY，走降级模式（原标题+规则分类）")
         return [_fallback(i) for i in items]
 
+    out: list[dict] = []
+    for start in range(0, len(items), batch_size):
+        batch = items[start : start + batch_size]
+        out.extend(_enrich_batch(batch, settings, start))
+        log.info("LLM 批次完成: %d/%d", min(start + batch_size, len(items)), len(items))
+    return out
+
+
+def _enrich_batch(items: list[dict], settings, idx_offset: int) -> list[dict]:
     payload = [
         {
             "idx": i,
