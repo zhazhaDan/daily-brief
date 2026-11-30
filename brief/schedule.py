@@ -45,9 +45,12 @@ def is_domestic(title: str) -> bool:
 
 
 _TIME_PATTERNS = [
-    (re.compile(r"(\d{1,2})月(\d{1,2})日(\d{1,2})[时:：](\d{2})"), "mdhm"),
-    (re.compile(r"(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[时点]"), "mdh"),
-    (re.compile(r"今日(\d{1,2})[时:：](\d{2})"), "hm"),
+    (re.compile(r"(\d{1,2})月(\d{1,2})日(?:上午|下午)?(\d{1,2})[时:：](\d{2})"), "mdhm"),
+    (re.compile(r"(\d{1,2})月(\d{1,2})日\s*(?:上午|下午)?(\d{1,2})[时点](?:分)?(\d{2})?"), "mdh"),
+    # 今日上午9时 / 今天 9:30 / 今日14时
+    (re.compile(r"(?:今日|今天)\s*(上午|下午)?\s*(\d{1,2})[时点:：](\d{2})?(?:分|整)?"), "hm_ap"),
+    # 上午9时 / 下午3点半(无今日前缀,但需配合今日判定)
+    (re.compile(r"(?:上午|下午)\s*(\d{1,2})[时点](?:分)?(\d{2})?(?:半)?"), "ap_only"),
     (re.compile(r"(?:^|\s)(\d{1,2})[时:：](\d{2})分?(?:\s|$)"), "hm"),
 ]
 
@@ -57,18 +60,40 @@ def _extract_event_time(text: str, today) -> datetime | None:
         m = pat.search(text)
         if not m:
             continue
-        g = [int(x) if x else 0 for x in m.groups()]
+        g = [x for x in m.groups() if x is not None]
+        gi = [int(x) if x.isdigit() else x for x in g]
+        nums = [x for x in gi if isinstance(x, int)]
+        ap = next((x for x in gi if isinstance(x, str)), None)
         try:
-            if kind == "mdhm":
-                mo, d, h, mi = g
+            if kind == "mdhm" and len(nums) >= 4:
+                mo, d, h, mi = nums[:4]
+                if ap == "下午" and h < 12:
+                    h += 12
                 return datetime(today.year, mo, d, h, mi, tzinfo=SHANGHAI_TZ)
-            if kind == "mdh":
-                mo, d, h = g
-                return datetime(today.year, mo, d, h, 0, tzinfo=SHANGHAI_TZ)
-            if kind == "hm":
-                h, mi = g
+            if kind == "mdh" and len(nums) >= 3:
+                mo, d, h = nums[:3]
+                mi = nums[3] if len(nums) >= 4 else 0
+                if ap == "下午" and h < 12:
+                    h += 12
+                return datetime(today.year, mo, d, h, mi, tzinfo=SHANGHAI_TZ)
+            if kind == "hm_ap" and len(nums) >= 1:
+                h = nums[0]
+                mi = nums[1] if len(nums) >= 2 else 0
+                if ap == "下午" and h < 12:
+                    h += 12
+                if 0 <= h <= 23:
+                    return datetime(today.year, today.month, today.day, h, mi, tzinfo=SHANGHAI_TZ)
+            if kind == "ap_only" and len(nums) >= 1:
+                h = nums[0]
+                mi = nums[1] if len(nums) >= 2 else 0
+                if ap == "下午" and h < 12:
+                    h += 12
+                if 0 <= h <= 23:
+                    return datetime(today.year, today.month, today.day, h, mi, tzinfo=SHANGHAI_TZ)
+            if kind == "hm" and len(nums) >= 2:
+                h, mi = nums[:2]
                 return datetime(today.year, today.month, today.day, h, mi, tzinfo=SHANGHAI_TZ)
-        except ValueError:
+        except (ValueError, TypeError):
             continue
     return None
 
@@ -93,25 +118,37 @@ def _is_econ_schedule(title: str) -> bool:
 
 
 def build_schedule_from_news(items: list[dict], today, cutoff) -> list[dict]:
-    """从全量已抓条目里筛「国内预告类」。预告本身必须在 cutoff（今天 08:30）前发布。"""
+    """从新闻快讯里找「今天的经济会议」。
+
+    严格判定事件发生在"今天":
+    - 标题/正文含"今日/今天/N月N日(=今天)" + 会议词 → 今日会议
+    - 标题写其他日期(11月27日召开/12月6日将举行) → 不属于今天,排除
+    """
     out = []
     seen = set()
     for it in items:
         if it["published"] >= cutoff:
             continue
         title = it["title"]
-        if not is_announcement(title):
+        # 必须是会议类(讲话/发布会/听证会等)
+        if not _is_meeting(title):
             continue
-        if not is_domestic(title):
-            continue
-        if not _is_econ_schedule(title):
-            continue
+        # 事件日期判定: 提取到具体日期的必须=今天;没日期的必须明确写"今日"
         ev_time = _extract_event_time(title + " " + it.get("summary_raw", ""), today)
         if ev_time is not None and ev_time.date() != today:
+            continue  # 标题里有明确时间且不是今天 → 排除
+        # 排除标题里写"其他日期"的(11月27日召开/12月6日举行)
+        if _has_other_date(title + " " + it.get("summary_raw", ""), today):
             continue
-        if ev_time is None and not _mentions_today(title, today):
+        if ev_time is None and not _mentions_today_text(title, it.get("summary_raw", ""), today):
+            continue  # 没时间也没写今日 → 不确定,排除
+        # 排除纯社会新闻(选举/典礼/集会类)
+        if not _is_econ_schedule(title):
             continue
-        key = title[:24]
+        # 新闻法只收国内会议(海外会议靠新浪提醒快讯收录重磅)
+        if not is_domestic(title):
+            continue
+        key = title[:20]
         if key in seen:
             continue
         seen.add(key)
@@ -122,16 +159,38 @@ def build_schedule_from_news(items: list[dict], today, cutoff) -> list[dict]:
                 "source": it["source"],
                 "link": it["link"],
                 "impact": "",
-                "detail": "来自新闻预告",
+                "detail": "今日",
             }
         )
     out.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
     return out[:10]
 
 
+def _has_other_date(text: str, today) -> bool:
+    """标题/摘要里出现「非今天的明确日期」(11月27日/12月6日/明年/X月X日) → 事件不在今天。"""
+    import re as _re
+
+    # X月X日 形式
+    for m in _re.finditer(r"(\d{1,2})月(\d{1,2})日", text):
+        mo, d = int(m.group(1)), int(m.group(2))
+        if not (mo == today.month and d == today.day):
+            return True
+    # N日后/下周/明日/明年/X月X日(无"日"字)
+    if _re.search(r"(\d+)日[后前]|下周|明日|明年|后天|\d{4}年\d{1,2}月\d{1,2}日", text):
+        return True
+    return False
+
+
 def _mentions_today(title: str, today) -> bool:
-    kw = ["今日", "今天", f"{today.month}月{today.day}日", "本交易日", f"{today.day}日"]
+    kw = ["今日", "今天", f"{today.month}月{today.day}日", "本交易日"]
     return any(k in title for k in kw)
+
+
+def _mentions_today_text(title: str, summary: str, today) -> bool:
+    """标题或摘要里提到今天。"""
+    text = f"{title} {summary or ''}"
+    kw = ["今日", "今天", f"{today.month}月{today.day}日", "本交易日"]
+    return any(k in text for k in kw)
 
 
 def build_schedule(news_items: list[dict], today) -> list[dict]:
@@ -165,7 +224,8 @@ def build_schedule(news_items: list[dict], today) -> list[dict]:
 _MEETING_KW = [
     "讲话", "发言", "演讲", "发布会", "吹风会", "听证会", "记者会",
     "会议", "论坛", "峰会", "股东大会", "说明会", "辩论", "问答",
-    "致辞", "座谈", "研讨会", "年会的开始", "开幕", "开市", "直播",
+    "致辞", "座谈", "研讨会", "开幕", "开市", "直播",
+    "召开", "主持", "例会", "全会", "常委会", "国常会",
 ]
 
 # 纯数据发布(有结果时间无"会议开始"概念,排除)
