@@ -14,11 +14,17 @@ log = logging.getLogger("brief.pipeline")
 
 def fetch_all(settings: Settings) -> list[dict]:
     """并发抓全部启用源；单源失败/0 条不影响整体。"""
+    from brief.config import Window
+
     active = [s for s in settings.sources if s.enabled]
+    # 先算窗口起点(新浪7x24 翻页需要)
+    as_of = getattr(settings, "as_of", None) or __import__("brief.timeutil", fromlist=["now_sh"]).now_sh()
+    window_start, _ = settings.window.range_for(as_of)
+
     all_items: list[dict] = []
     failed: list[str] = []
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = {ex.submit(fetch_source, s): s.name for s in active}
+        futs = {ex.submit(fetch_source, s, window_start): s.name for s in active}
         for fut in as_completed(futs):
             name = futs[fut]
             try:
