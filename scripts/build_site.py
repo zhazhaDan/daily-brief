@@ -254,10 +254,10 @@ def build_index(files: list[Path], outp: Path) -> None:
     body = f"""
 <div class="hero">
   <h1>📊 每日经济简报</h1>
-  <p>每天 07:30 · 隔夜经济要闻 + 今日日程预告 · Asia/Shanghai</p>
+  <p>每天 08:35 · 隔夜经济要闻 + 国内日程预告 · Asia/Shanghai</p>
   <div class="stats">
     <div class="stat"><b>{len(files)}</b><span>期简报</span></div>
-    <div class="stat"><b>07:30</b><span>每日更新</span></div>
+    <div class="stat"><b>08:35</b><span>每日更新</span></div>
     <div class="stat"><b>50</b><span>条上限</span></div>
   </div>
 </div>
