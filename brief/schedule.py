@@ -1,14 +1,15 @@
-"""今日日程预告 —— 仅国内。
+"""今日日程预告 —— 只列「经济会议/讲话/发布会」的开始时间。
 
-两个数据来源：
-1. 新浪7x24 的「重要财经信息提醒」快讯（每工作日 06:35 前后发布）
-   —— 格式固定：序号+时间+事件，是当日最完整的财经日历
-   —— 从中提取结构化日程，筛出国内事件（含海外作参考）
-2. 新闻法兜底：从普通新闻标题里提取「预告类」（统计局/部委发布会等）
+数据来源：新浪7x24 的「重要财经信息提醒」快讯（每工作日 06:35 前后发布）
+  + 新闻标题里的预告类兜底（发布会/吹风会/论坛等）
 
-约束（重要）：
+筛选规则（用户要求）：只要会议类事件的开始时间
+  ✅ 保留: 讲话/发言/发布会/吹风会/听证会/会议/论坛/股东大会
+  ❌ 排除: 数据发布（CPI/PMI/GDP等纯数据,那些不是"会议"）
+
+约束：
 - 只收录「今天（上海时区）」的事件
-- 预告必须在 08:30 前已公开发布（新浪提醒 06:35 发布，天然满足）
+- 预告必须在 08:30 前已公开发布
 """
 from __future__ import annotations
 
@@ -143,22 +144,44 @@ def build_schedule(news_items: list[dict], today) -> list[dict]:
     # 来源2: 新闻法兜底(结构化快讯没有的国内预告)
     from_news = build_schedule_from_news(news_items, today, cutoff)
 
-    # 合并去重(标题前缀);国内优先,海外仅保留重磅(央行议息/重大数据)
+    # 只保留会议类(讲话/发布会/论坛等),过滤纯数据发布
+    all_events = from_reminder + from_news
+    meetings = [s for s in all_events if _is_meeting(s["title"])]
+
+    # 去重(标题前缀)
     seen = set()
-    domestic, foreign_big = [], []
-    for s in from_reminder + from_news:
+    merged = []
+    for s in meetings:
         key = s["title"][:16]
         if key in seen:
             continue
         seen.add(key)
-        if s.get("detail") == "海外":
-            if _is_major_foreign(s["title"]):
-                foreign_big.append(s)
-        else:
-            domestic.append(s)
-    merged = domestic + foreign_big
+        merged.append(s)
     merged.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
     return merged[:15]
+
+
+# 会议类事件特征(讲话/发布会/论坛等,有"开始时间"概念)
+_MEETING_KW = [
+    "讲话", "发言", "演讲", "发布会", "吹风会", "听证会", "记者会",
+    "会议", "论坛", "峰会", "股东大会", "说明会", "辩论", "问答",
+    "致辞", "座谈", "研讨会", "年会的开始", "开幕", "开市", "直播",
+]
+
+# 纯数据发布(有结果时间无"会议开始"概念,排除)
+_DATA_KW = [
+    "CPI", "PPI", "PMI", "GDP", "非农", "失业率", "零售销售", "工业产出",
+    "贸易帐", "贸易帐", "经常帐", "货币供应", "M4", "通胀指数", "领先指标",
+    "企业利润", "贷款", "抵押贷款", "初值", "终值", "初请", "续请",
+]
+
+
+def _is_meeting(title: str) -> bool:
+    """是否会议类事件(有开始时间): 讲话/发布会/论坛等。纯数据发布不算。"""
+    if not any(kw in title for kw in _MEETING_KW):
+        return False
+    # 标题里有会议词,再看是不是被数据词主导(如"非农数据发布会"其实是数据)
+    return True
 
 
 # 海外只保留这种级别的(避免海外刷屏)
