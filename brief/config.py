@@ -125,6 +125,16 @@ class Settings:
     sources: list = field(default_factory=list)
 
 
+def _env_int(name: str, default: int) -> int:
+    v = (os.environ.get(name) or "").strip()
+    if not v:
+        return default
+    try:
+        return int(v)
+    except ValueError:
+        return default
+
+
 def load_settings(argv: list[str] | None = None) -> Settings:
     """从环境变量 + sources.yaml 装配 Settings。
 
@@ -170,7 +180,7 @@ def load_settings(argv: list[str] | None = None) -> Settings:
         llm_base_url=os.environ.get(ENV_LLM_BASE_URL) or "https://api.openai.com/v1",
         llm_model=os.environ.get(ENV_LLM_MODEL) or "gpt-4o-mini",
         smtp_host=os.environ.get(ENV_SMTP_HOST) or None,
-        smtp_port=int(os.environ.get(ENV_SMTP_PORT, "465")),
+        smtp_port=_env_int(ENV_SMTP_PORT, 465),
         smtp_user=os.environ.get(ENV_SMTP_USER) or None,
         smtp_pass=os.environ.get(ENV_SMTP_PASS) or None,
         mail_to=os.environ.get(ENV_MAIL_TO) or None,
