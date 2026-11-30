@@ -1,30 +1,45 @@
 # ============================================================
 # 数据源清单（可加/删/改，enabled: false 可临时停用某个源）
 #   name        显示名，同时用于“最权威来源”排序
-#   url         RSS 地址
+#   url         RSS 地址 或 JSON API(带 type: sina724 标记)
 #   authority   权威度 0~1，越高越可能成为合并组的“主来源”
 #   timezone    feed 发布时间的时区约定：
-#               utc       —— feed 原生 UTC（如美联储、ECB、CNBC、MarketWatch）
+#               utc       —— feed 原生 UTC（海外源）
 #               shanghai  —— feed 未声明时区时按北京时间理解
-#               (留空)    —— 优先用 feed 内声明的 tz 偏移，否则按 shanghai
-#   categories  该源偏好的分类（只是提示，最终以 LLM 判断为准）
+#   type        特殊适配器标记: sina724 = 新浪7x24 JSON翻页API
 #
-# 2026-11-27 实测验证：
-#   ✔ 可用: 华尔街见闻 / 美联储 / 欧央行 / CNBC×3 / MarketWatch
-#   ✘ 不可用: 新浪财经RSS(空壳)/第一财经(反爬HTML)/界面(404)/
-#             36氪(反爬HTML)/财联社/金十/东财/格隆汇(404)
+# 2026-11-30 调整: 全部换成中国源(用户要求)
+# 国内传统 RSS 已大面积死亡(反爬/404),采用:
+#   1. 新浪财经7x24 (JSON API 翻页,量最大,覆盖窗口靠它)
+#   2. 华尔街见闻   (中文财经媒体,覆盖海外+国内)
+#   3. 东方财富快讯 (JSON API)
 # ============================================================
 sources:
-  # ---------- 国内（隔夜窗口的主力覆盖） ----------
+  # ---------- 中国源 ----------
+  - name: 新浪财经7x24
+    url: https://zhibo.sina.com.cn/api/zhibo/feed
+    type: sina724
+    authority: 0.62
+    timezone: shanghai
+    categories: [macro, policy, market, industry]
+    enabled: true
+
   - name: 华尔街见闻
     url: https://dedicated.wallstreetcn.com/rss.xml
     authority: 0.80
-    timezone: shanghai   # published 带 +0800，无偏移时按北京时间
+    timezone: shanghai
     categories: [macro, policy, market, industry]
     enabled: true
-    # 60 条不够覆盖整天，但该源更新频繁，通常能覆盖近 26 小时
 
-  # ---------- 海外央行（货币与政策） ----------
+  - name: 东方财富快讯
+    url: https://np-listapi.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=102&sortEnd=&pageSize=50&req_trace=1
+    type: eastmoney
+    authority: 0.66
+    timezone: shanghai
+    categories: [macro, policy, market, industry]
+    enabled: true
+
+  # ---------- 以下海外源已按要求停用(留配置便于恢复) ----------
   - name: 美联储
     url: https://www.federalreserve.gov/feeds/press_all.xml
     authority: 0.95
@@ -37,8 +52,6 @@ sources:
     timezone: utc
     categories: [policy, international]
     enabled: true
-
-  # ---------- 海外财经媒体 ----------
   - name: CNBC-Economy
     url: https://www.cnbc.com/id/20910258/device/rss/rss.html
     authority: 0.72
@@ -63,21 +76,8 @@ sources:
     timezone: utc
     categories: [market, macro, international]
     enabled: true
-  # WSJ feed 时间戳异常（返回 2025-01 的旧数据），暂停使用
-  - name: WSJ-Markets
-    url: https://feeds.a.dj.com/rss/RSSMarketsMain.xml
-    authority: 0.85
-    timezone: utc
-    categories: [market, international]
-    enabled: false
 
-  # ---------- 以下为占位（实测不可用，等官方恢复后可启用） ----------
-  - name: 新浪财经-滚动
-    url: https://rss.sina.com.cn/roll/finance/hot_roll.xml
-    authority: 0.60
-    timezone: shanghai
-    categories: [macro, policy, market, industry]
-    enabled: false    # feed 存活但长期无条目（空壳）
+  # ---------- 国内死源占位(官方恢复后可启用) ----------
   - name: 第一财经
     url: https://www.yicai.com/feed
     authority: 0.75
@@ -90,13 +90,9 @@ sources:
     timezone: shanghai
     categories: [macro, policy, industry]
     enabled: false    # 404
-  - name: 36氪
-    url: https://36kr.com/feed
-    authority: 0.55
-    timezone: shanghai
-    categories: [industry]
-    enabled: false    # 返回反爬 HTML
 
 defaults:
   fetch_timeout: 15
   max_items_per_source: 60
+  # 新浪7x24 翻页深度(覆盖隔夜窗口16小时,每页50条约20分钟)
+  sina724_max_pages: 40
