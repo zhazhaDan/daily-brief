@@ -64,11 +64,9 @@ jobs:
           python scripts/build_site.py data/archive site
 
       - name: Configure Pages
-        if: ${{ !env.ACT }}
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
-        if: ${{ !env.ACT }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
@@ -76,7 +74,6 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
-    if: ${{ !env.ACT }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -88,7 +85,7 @@ jobs:
   commit-marker:
     needs: build
     runs-on: ubuntu-latest
-    if: ${{ always() && !env.ACT }}
+    if: always()
     permissions:
       contents: write
     steps:
