@@ -61,14 +61,14 @@ def selftest() -> int:
     from brief.timeutil import SHANGHAI_TZ, in_window, parse_datetime
 
     print("=== 时间窗口边界自测 ===")
-    print("规则: 昨天15:00 <= t < 今天07:00 (Asia/Shanghai, 左闭右开)")
+    print("规则: 昨天15:00 <= t < 今天08:30 (Asia/Shanghai, 左闭右开)")
     print(f"当前上海时间: {now_sh()}")
     print()
 
     # 用今天的日期构造窗口
     today = now_sh().date()
     start = dt.datetime.combine(today - dt.timedelta(days=1), dt.time(15, 0), tzinfo=SHANGHAI_TZ)
-    end = dt.datetime.combine(today, dt.time(7, 0), tzinfo=SHANGHAI_TZ)
+    end = dt.datetime.combine(today, dt.time(8, 30), tzinfo=SHANGHAI_TZ)
     print(f"窗口: [{start}, {end})")
     print()
 
@@ -77,12 +77,13 @@ def selftest() -> int:
         (f"{yesterday} 14:59:00 (naive, 上海约定)", f"{yesterday.strftime('%Y-%m-%d')} 14:59:00", "shanghai", False),
         (f"{yesterday} 15:00:00 (左闭边界)", f"{yesterday.strftime('%Y-%m-%d')} 15:00:00", "shanghai", True),
         (f"{yesterday} 15:01:00", f"{yesterday.strftime('%Y-%m-%d')} 15:01:00", "shanghai", True),
-        (f"{today} 06:59:00", f"{today.strftime('%Y-%m-%d')} 06:59:00", "shanghai", True),
-        (f"{today} 07:00:00 (右开边界)", f"{today.strftime('%Y-%m-%d')} 07:00:00", "shanghai", False),
+        (f"{today} 08:29:00", f"{today.strftime('%Y-%m-%d')} 08:29:00", "shanghai", True),
+        (f"{today} 08:30:00 (右开边界)", f"{today.strftime('%Y-%m-%d')} 08:30:00", "shanghai", False),
         # 海外源: UTC 字符串换算
         (f"UTC {yesterday} 06:59 (= 上海14:59, 排除)", f"{yesterday.strftime('%Y-%m-%dT')}06:59:00Z", "utc", False),
         (f"UTC {yesterday} 07:01 (= 上海15:01, 保留)", f"{yesterday.strftime('%Y-%m-%dT')}07:01:00Z", "utc", True),
-        (f"UTC {yesterday} 21:30 (= 上海05:30, 保留)", f"{yesterday.strftime('%Y-%m-%dT')}21:30:00Z", "utc", True),
+        (f"UTC {yesterday} 22:59 (= 上海06:59, 保留)", f"{yesterday.strftime('%Y-%m-%dT')}22:59:00Z", "utc", True),
+        (f"UTC {today} 00:31 (= 上海08:31, 排除)", f"{today.strftime('%Y-%m-%dT')}00:31:00Z", "utc", False),
     ]
     passed = failed = 0
     for label, raw, tz, want in cases:
