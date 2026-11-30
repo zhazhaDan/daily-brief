@@ -49,12 +49,12 @@ ENV_STATE_DIR = "STATE_DIR"  # 幂等状态目录；默认 data/
 
 @dataclass
 class Window:
-    """统计窗口：昨天 15:00 → 今天 07:00（Asia/Shanghai，左闭右开）。"""
+    """统计窗口：昨天 15:00 → 今天 08:30（Asia/Shanghai，左闭右开）。"""
 
     start_hour: int = 15  # 昨天
     start_minute: int = 0
-    end_hour: int = 7  # 今天
-    end_minute: int = 0
+    end_hour: int = 8  # 今天
+    end_minute: int = 30
 
     def range_for(self, d_sh: Any) -> tuple:
         """d_sh: 上海时区「今天」任意时刻。返回 (start, end) 上海时区 aware datetimes。"""
@@ -76,6 +76,8 @@ class SourceCfg:
     fetch_timeout: int = 15
     max_items: int = 40
     enabled: bool = True
+    type: str = ""  # 适配器类型: sina724 / eastmoney / 空(RSS)
+    max_pages: int = 40  # sina724 翻页深度
 
 
 def load_sources(path: str | Path = SOURCES_FILE) -> list[SourceCfg]:
@@ -95,6 +97,8 @@ def load_sources(path: str | Path = SOURCES_FILE) -> list[SourceCfg]:
                 fetch_timeout=int(raw.get("fetch_timeout", defaults.get("fetch_timeout", 15))),
                 max_items=int(raw.get("max_items_per_source", defaults.get("max_items_per_source", 40))),
                 enabled=bool(enabled),
+                type=raw.get("type", "") or "",
+                max_pages=int(raw.get("max_pages", defaults.get("sina724_max_pages", 40))),
             )
         )
     return out
