@@ -1,0 +1,106 @@
+name: daily-brief
+
+# 每天北京时间 07:30 = UTC 23:30（前一天）
+# GitHub Actions cron 用 UTC，且可能延迟 5~15 分钟，属正常
+on:
+  schedule:
+    - cron: "30 23 * * *"   # 23:30 UTC = 北京 07:30
+  workflow_dispatch: {}       # 手动触发（首次部署/调试用）
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时刻只允许一个实例，避免重复推送
+concurrency:
+  group: daily-brief
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # 幂等标记存在仓库 data/ 下，必须完整拉取
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Run brief
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          TZ: Asia/Shanghai
+        run: |
+          set -euo pipefail
+          # 保底时区
+          sudo ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime || true
+          python run.py
+
+      # ---------- GitHub Pages 部署 ----------
+      # 把 data/archive/*.md 渲染成静态站点，简报永久可回溯
+      - name: Build site
+        run: |
+          mkdir -p site
+          python scripts/build_site.py data/archive site
+
+      - name: Configure Pages
+        if: ${{ !env.ACT }}
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        if: ${{ !env.ACT }}
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    if: ${{ !env.ACT }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # ---------- 幂等标记回存（独立 job，推送失败也不影响部署） ----------
+  commit-marker:
+    needs: build
+    runs-on: ubuntu-latest
+    if: ${{ always() && !env.ACT }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit marker & archive
+        run: |
+          git config user.name "brief-bot"
+          git config user.email "brief-bot@users.noreply.github.com"
+          git add data/ || true
+          if git diff --cached --quiet; then
+            echo "无变更（幂等跳过或已提交）"
+          else
+            git commit -m "brief: $(date -u +%F) run"
+            git push
+          fi
