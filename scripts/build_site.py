@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """把 data/archive/*.md 渲染成静态站点（GitHub Pages 用）。
 
-- index.html: 简报列表（按日期倒序）
-- briefs/<date>.html: 单日简报（Markdown 极简转 HTML）
+- index.html: 简报卡片列表（按日期倒序，含当日要闻预览）
+- briefs/<date>.html: 单日简报（卡片式新闻流）
 无第三方依赖，避免 CI 里装 mkdocs。
 """
 from __future__ import annotations
@@ -12,78 +12,262 @@ import re
 import sys
 from pathlib import Path
 
+STYLE = """
+:root{--accent:#c0392b;--blue:#0a5c99;--bg:#f7f8fa;--card:#fff;--border:#e8eaed;--text:#1f2329;--muted:#6b7280}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'PingFang SC','Segoe UI','HarmonyOS Sans',sans-serif;background:var(--bg);color:var(--text);line-height:1.75;padding:24px 16px 60px}
+.wrap{max-width:800px;margin:0 auto}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
 
-def md_to_html(md: str) -> str:
-    out = []
-    in_list = False
+/* ---------- 首页 ---------- */
+.hero{background:linear-gradient(135deg,#b71c1c 0%,#d84315 60%,#ef6c00 100%);color:#fff;border-radius:16px;padding:32px 28px;margin-bottom:28px;position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-40px;top:-40px;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.08)}
+.hero h1{font-size:26px;font-weight:700;letter-spacing:1px}
+.hero p{opacity:.9;font-size:14px;margin-top:8px}
+.hero .stats{display:flex;gap:24px;margin-top:18px}
+.hero .stat b{display:block;font-size:20px}
+.hero .stat span{font-size:12px;opacity:.85}
 
-    def close_list():
-        nonlocal in_list
-        if in_list:
-            out.append("</ul>")
-            in_list = False
+.list-head{display:flex;justify-content:space-between;align-items:baseline;margin:0 4px 14px}
+.list-head h2{font-size:18px}
+.list-head span{color:var(--muted);font-size:13px}
 
-    for line in md.splitlines():
-        s = line.rstrip()
-        if not s.strip():
-            close_list()
-            continue
-        # 行内: 链接/加粗
-        def inline(t: str) -> str:
-            t = html.escape(t, quote=False)
-            t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2" target="_blank">\1</a>', t)
-            t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
-            t = re.sub(r"^\s*>\s*(.*)$", r"\1", t)
-            return t
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-bottom:14px;transition:box-shadow .15s,transform .15s;display:block;color:var(--text)}
+.card:hover{box-shadow:0 6px 24px rgba(0,0,0,.08);transform:translateY(-1px);text-decoration:none}
+.card .date{display:flex;align-items:center;gap:10px}
+.card .date b{font-size:19px}
+.card .date .new{background:var(--accent);color:#fff;font-size:11px;padding:1px 8px;border-radius:99px}
+.card .date span{color:var(--muted);font-size:12.5px}
+.card .preview{color:var(--muted);font-size:13.5px;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .tags{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
+.card .tag{background:#eef4fa;color:var(--blue);font-size:11.5px;padding:2px 9px;border-radius:99px}
 
-        if s.startswith("# "):
-            close_list()
-            out.append(f"<h2>{inline(s[2:])}</h2>")
-        elif s.startswith("## "):
-            close_list()
-            out.append(f"<h3>{inline(s[3:])}</h3>")
-        elif s.startswith("### "):
-            close_list()
-            out.append(f"<h4>{inline(s[4:])}</h4>")
-        elif s.startswith("> "):
-            close_list()
-            out.append(f'<p class="meta">{inline(s[2:])}</p>')
-        elif s.strip() == "---":
-            close_list()
-            out.append("<hr/>")
-        elif s.lstrip().startswith("- "):
-            if not in_list:
-                out.append("<ul>")
-                in_list = True
-            out.append(f"<li>{inline(s.lstrip()[2:])}</li>")
-        elif s.startswith("*") and s.endswith("*") and not s.startswith("**"):
-            close_list()
-            out.append(f'<p class="meta">{inline(s.strip("*"))}</p>')
-        else:
-            close_list()
-            out.append(f"<p>{inline(s)}</p>")
-    close_list()
-    return "\n".join(out)
+.foot{margin-top:36px;text-align:center;color:var(--muted);font-size:12.5px}
+.foot a{color:var(--muted)}
 
+/* ---------- 详情页 ---------- */
+.back{display:inline-block;margin-bottom:14px;color:var(--muted);font-size:13.5px;padding:6px 14px 6px 10px;background:var(--card);border:1px solid var(--border);border-radius:99px}
+.back:hover{color:var(--blue);text-decoration:none}
+.head{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:22px 24px;margin-bottom:20px}
+.head h2{font-size:21px;padding:0;border:none}
+.head .win{color:var(--muted);font-size:13px;margin-top:6px}
+.sec{margin:26px 0 10px;font-size:17px;font-weight:700;padding-left:12px;border-left:4px solid var(--accent)}
+.cat{margin:20px 0 10px;color:var(--blue);font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.cat::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--blue)}
+.news{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:12px}
+.news .t{font-size:15.5px;font-weight:650;line-height:1.5}
+.news .m{color:var(--muted);font-size:12.5px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 14px}
+.news .s{margin-top:8px;font-size:14px;color:#333}
+.news .links{margin-top:10px;font-size:13px}
+.star{color:#e8a33d;letter-spacing:1px}
+.sched{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:10px;display:flex;gap:14px;align-items:baseline}
+.sched .tm{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent);min-width:48px;font-size:15px}
+.sched .tx{font-size:14px;flex:1}
+.sched .im{color:var(--muted);font-size:12px;white-space:nowrap}
+.note{margin-top:30px;padding-top:16px;border-top:1px solid var(--border);color:var(--muted);font-size:12.5px;text-align:center}
+@media(max-width:560px){
+ body{padding:14px 10px 40px}
+ .hero{padding:24px 20px;border-radius:14px}
+ .hero h1{font-size:21px}
+ .hero .stats{gap:16px}
+ .card{padding:16px}
+ .head{padding:18px}
+ .news{padding:14px}
+}
+"""
 
 PAGE = """<!doctype html>
 <html lang="zh">
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title>
-<style>
- body{{font-family:-apple-system,'PingFang SC','Segoe UI',sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#222;line-height:1.75}}
- h2{{border-bottom:2px solid #d43d33;padding-bottom:8px}}
- h4{{margin:18px 0 6px;color:#0a5c99}}
- .meta{{color:#666;font-size:13px}}
- ul{{padding-left:20px}} li{{margin:10px 0}}
- a{{color:#0a5c99}}
- .idx li{{margin:6px 0}}
-</style></head>
+<title>__TITLE__</title>
+<style>__STYLE__</style>
+</head>
 <body>
-{body}
-<p class="meta"><a href="../index.html">← 返回列表</a></p>
+<div class="wrap">
+__BODY__
+</div>
 </body></html>"""
+
+STAR = '<span class="star">★</span>'
+
+
+def inline(t: str) -> str:
+    t = html.escape(t, quote=False)
+    t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2" target="_blank">\1</a>', t)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    return t
+
+
+def md_to_html(md: str) -> str:
+    out = []
+    buf_news: dict | None = None
+    current_cat = ""
+
+    def flush_news():
+        nonlocal buf_news
+        if buf_news:
+            out.append(_news_html(buf_news))
+            buf_news = None
+
+    lines = md.splitlines()
+    i = 0
+    in_sched = False
+    while i < len(lines):
+        s = lines[i].rstrip()
+        i += 1
+        if not s.strip():
+            continue
+
+        if s.startswith("# "):
+            flush_news()
+            in_sched = False
+            title = s[2:].replace("每日经济简报 · ", "")
+            out.append(f'<div class="head"><h2>☕ {inline(title)}</h2>')
+            continue
+        if s.startswith("> "):
+            out.append(f'<p class="win">🕒 {inline(s[2:])}</p></div>')
+            continue
+        if s.startswith("## "):
+            flush_news()
+            name = s[3:]
+            in_sched = "日程" in name
+            out.append(f'<div class="sec">{inline(name)}</div>')
+            continue
+        if s.startswith("### "):
+            flush_news()
+            current_cat = s[4:]
+            out.append(f'<div class="cat">{inline(current_cat)}</div>')
+            continue
+        if s.strip() == "---":
+            flush_news()
+            continue
+        if s.lstrip().startswith("- "):
+            content = s.lstrip()[2:]
+            if in_sched:
+                # 日程行: - 09:05｜日本BOJ Gov Ueda Speaks（重要度:高） [来源](url)
+                flush_news()
+                m = re.match(r"(\S+?)｜(.+)$", content)
+                if m:
+                    tm, rest = m.group(1), m.group(2)
+                    im = re.search(r"（重要度[:：]([^）]+)）", rest)
+                    imp = im.group(1) if im else ""
+                    body_txt = re.sub(r"（重要度[:：][^）]+）", "", rest).strip()
+                    out.append(
+                        f'<div class="sched"><div class="tm">{inline(tm)}</div>'
+                        f'<div class="tx">{inline(body_txt)}</div>'
+                        f'<div class="im">{inline(imp)}</div></div>'
+                    )
+                else:
+                    out.append(f'<div class="sched"><div class="tm">--</div><div class="tx">{inline(content)}</div></div>')
+            else:
+                # 新闻标题行: 开一条新闻卡片
+                flush_news()
+                buf_news = {"title": content.strip().strip("*"), "cat": current_cat, "lines": []}
+            continue
+        # 新闻卡片内的附属行
+        if buf_news is not None:
+            buf_news["lines"].append(s)
+        elif s.startswith("*") and s.endswith("*"):
+            out.append(f'<p class="note">{inline(s.strip("*"))}</p>')
+
+    flush_news()
+    return "\n".join(out)
+
+
+def _news_html(n: dict) -> str:
+    meta_html = []
+    summary = ""
+    links_html = []
+    others = ""
+    star_count = 0
+    for ln in n["lines"]:
+        t = ln.strip()
+        if t.startswith("来源：") or t.startswith("来源:"):
+            # 来源行可能同时含"重要度 ★★★"(同格式),拆出来分开展示
+            m_star = re.search(r"重要度\s*(★+)", t)
+            if m_star:
+                star_count = len(m_star.group(1))
+                t = re.sub(r"\s*\|\s*重要度\s*★+", "", t)
+            meta_html.append(inline(t))
+        elif m := re.search(r"重要度\s*(★+)", t):
+            star_count = len(m.group(1))
+        elif t.startswith("[原文]"):
+            links_html.append(inline(t))
+        elif t.startswith("其他来源"):
+            others = inline(t)
+        elif t:
+            summary = inline(t)
+    stars = STAR * star_count if star_count else ""
+    meta_line = " &nbsp;·&nbsp; ".join(f'<span>{m}</span>' for m in meta_html)
+    body = f"""
+<div class="news">
+  <div class="t">{inline(n['title'])}</div>
+  <div class="m">{meta_line}{(' <span class="star">' + '★' * star_count + '</span>') if star_count else ''}</div>
+  {f'<div class="s">{summary}</div>' if summary else ''}
+  <div class="links">{' '.join(links_html)} {others}</div>
+</div>"""
+    return body
+
+
+def build_index(files: list[Path], outp: Path) -> None:
+    # 取最新一期的预览
+    preview = ""
+    latest_tags = []
+    if files:
+        md = files[0].read_text(encoding="utf-8")
+        # 找第一条新闻标题作为预览
+        m = re.search(r"(?m)^- \*\*(.+?)\*\*", md)
+        if m:
+            preview = m.group(1)
+        cats = re.findall(r"(?m)^### (.+)$", md)
+        latest_tags = cats[:5]
+        n_news = md.count("\n- **") + len(re.findall(r"(?m)^- \*\*", md))
+
+    items = []
+    for idx, f in enumerate(files):
+        date = f.stem
+        y, m, d = date.split("-")
+        weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][
+            __import__("datetime").date(int(y), int(m), int(d)).weekday()
+        ]
+        new_badge = '<span class="new">最新</span>' if idx == 0 else ""
+        md = f.read_text(encoding="utf-8")
+        m2 = re.search(r"(?m)^- \*\*(.+?)\*\*", md)
+        pv = m2.group(1) if m2 else ""
+        n = md.count("\n- **") + len(re.findall(r"(?m)^- \*\*", md))
+        cats = re.findall(r"(?m)^### (.+)$", md)
+        tags = "".join(f'<span class="tag">{c}</span>' for c in cats[:4])
+        items.append(
+            f'<a class="card" href="briefs/{date}.html">'
+            f'<div class="date"><b>{y}年{int(m)}月{int(d)}日</b><span>{weekday}</span>{new_badge}'
+            f'<span style="margin-left:auto">{n}条</span></div>'
+            f'<div class="preview">{html.escape(pv, quote=False)}</div>'
+            f'<div class="tags">{tags}</div></a>'
+        )
+
+    n_total = sum(
+        (f.read_text(encoding="utf-8").count("\n- **") + len(re.findall(r"(?m)^- \*\*", f.read_text(encoding="utf-8"))))
+        for f in files
+    )
+    body = f"""
+<div class="hero">
+  <h1>📊 每日经济简报</h1>
+  <p>每天 07:30 · 隔夜经济要闻 + 今日日程预告 · Asia/Shanghai</p>
+  <div class="stats">
+    <div class="stat"><b>{len(files)}</b><span>期简报</span></div>
+    <div class="stat"><b>07:30</b><span>每日更新</span></div>
+    <div class="stat"><b>50</b><span>条上限</span></div>
+  </div>
+</div>
+<div class="list-head"><h2>往期简报</h2><span>共 {len(files)} 期</span></div>
+{"".join(items)}
+<p class="foot">由 GitHub Actions 自动生成 · 数据来自公开 RSS · <a href="https://github.com/zhazhaDan/daily-brief" target="_blank">源码</a></p>"""
+    (outp / "index.html").write_text(
+        PAGE.replace("__STYLE__", STYLE).replace("__TITLE__", "每日经济简报").replace("__BODY__", body),
+        encoding="utf-8",
+    )
 
 
 def main(archive_dir: str, out_dir: str) -> None:
@@ -92,21 +276,17 @@ def main(archive_dir: str, out_dir: str) -> None:
     (outp / "briefs").mkdir(parents=True, exist_ok=True)
 
     files = sorted(arch.glob("*.md"), reverse=True)
-    links = []
     for f in files:
         date = f.stem
         md = f.read_text(encoding="utf-8")
         body = md_to_html(md)
+        back = '<a class="back" href="../index.html">← 返回列表</a>'
+        note = '<p class="note">本简报由程序自动生成 · 数据来自公开 RSS · 请以原文为准</p>'
         (outp / "briefs" / f"{date}.html").write_text(
-            PAGE.format(title=f"每日经济简报 {date}", body=body), encoding="utf-8"
+            PAGE.replace("__STYLE__", STYLE).replace("__TITLE__", f"每日经济简报 {date}").replace("__BODY__", back + body + note),
+            encoding="utf-8",
         )
-        n = md.count("\n- **") + md.count("\n- ")
-        links.append(f'<li><a href="briefs/{date}.html">{date}</a></li>')
-
-    idx_body = "<h2>每日经济简报</h2><ul class='idx'>" + "".join(links) + "</ul>"
-    (outp / "index.html").write_text(
-        PAGE.format(title="每日经济简报", body=idx_body), encoding="utf-8"
-    )
+    build_index(files, outp)
     print(f"site built: {len(files)} briefs -> {outp}")
 
 
