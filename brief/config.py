@@ -191,7 +191,7 @@ def load_settings(argv: list[str] | None = None) -> Settings:
         state_dir=state_dir,
         window=w,
         sources=load_sources(),
-        max_news=int(os.environ.get("MAX_NEWS", "50")),
+        max_news=_env_int("MAX_NEWS", 50),
     )
 
 
