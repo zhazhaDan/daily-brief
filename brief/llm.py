@@ -1,0 +1,141 @@
+"""LLM 摘要/分类/重要度。失败降级为原标题 + 规则分类。
+
+接口约定：OpenAI 兼容 /chat/completions（base_url 可指向任意兼容网关）。
+无 API Key 或调用失败 → 降级模式，简报照常生成。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+import requests
+
+log = logging.getLogger("brief.llm")
+
+CATEGORIES = ["宏观数据", "货币与政策", "市场与行情", "行业与公司", "国际市场"]
+
+SYSTEM_PROMPT = """你是经济新闻编辑。对输入的新闻列表逐条输出 JSON：
+{"items":[{"idx":0,"category":"宏观数据|货币与政策|市场与行情|行业与公司|国际市场",
+"summary":"不超过60字的中文客观摘要","importance":1-5,"is_econ":true}]}
+规则：
+- importance：央行利率决议/重磅宏观数据/重大政策=5；常规宏观数据=4；重要公司/市场动向=3；一般行业=2；边缘=1
+- is_econ=false 表示纯广告、纯行情快照、标题党、或与经济无关的社会新闻，将被过滤
+- summary 只陈述事实，不用惊叹号、不夸张、不使用"重磅/震惊"等词
+- 严格输出 JSON，不要 markdown 代码块"""
+
+
+def _chat(settings, messages: list[dict]) -> str:
+    resp = requests.post(
+        f"{settings.llm_base_url.rstrip('/')}/chat/completions",
+        headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+        json={
+            "model": settings.llm_model,
+            "messages": messages,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        },
+        timeout=90,
+    )
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"]["content"]
+
+
+def _strip_fences(s: str) -> str:
+    s = s.strip()
+    m = re.search(r"```(?:json)?\s*(.+?)```", s, re.S)
+    if m:
+        s = m.group(1).strip()
+    return s
+
+
+def enrich(items: list[dict], settings) -> list[dict]:
+    """批量做摘要/分类/重要度。降级时保留原 title，分类走规则。
+
+    items: fetch 出的标准化条目（已过窗口过滤）
+    返回：附加 category / summary / importance / is_econ 字段的列表
+    """
+    if not items:
+        return []
+    if not settings.llm_api_key:
+        log.info("未配置 LLM_API_KEY，走降级模式（原标题+规则分类）")
+        return [_fallback(i) for i in items]
+
+    payload = [
+        {
+            "idx": i,
+            "title": it["title"],
+            "text": it["summary_raw"][:300],
+            "source": it["source"],
+        }
+        for i, it in enumerate(items)
+    ]
+    try:
+        content = _chat(
+            settings,
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps({"news": payload}, ensure_ascii=False)},
+            ],
+        )
+        data = json.loads(_strip_fences(content))
+        got: dict[int, dict] = {int(x["idx"]): x for x in data.get("items", [])}
+    except Exception as e:
+        log.warning("LLM 调用/解析失败，全部降级: %s", e)
+        return [_fallback(i) for i in items]
+
+    out = []
+    for i, it in enumerate(items):
+        g = got.get(i)
+        if not g or g.get("summary") is None:
+            out.append(_fallback(it))
+            continue
+        cat = str(g.get("category", "")).strip()
+        if cat not in CATEGORIES:
+            cat = _rule_category(it)
+        try:
+            imp = int(g.get("importance", 2))
+        except (TypeError, ValueError):
+            imp = 2
+        out.append(
+            {
+                **it,
+                "category": cat,
+                "summary": str(g.get("summary", "")).strip()[:80] or it["title"],
+                "importance": max(1, min(5, imp)),
+                "is_econ": bool(g.get("is_econ", True)),
+            }
+        )
+    return out
+
+
+# ---------- 降级：规则分类 ----------
+
+_KW = {
+    "宏观数据": ["GDP", "CPI", "PPI", "PMI", "社会融资", "社融", "进出口", "出口", "进口", "失业率", "就业", "规模以上工业", "消费", "固定资产投资", "统计局", "宏观数据", "贸易数据", "财政收支"],
+    "货币与政策": ["央行", "人民银行", "美联储", "降息", "加息", "利率", "LPR", "MLF", "逆回购", "存款准备金", "降准", "货币政策", "财政部", "国务院", "发改委", "证监会", "监管", "政策", "税"],
+    "市场与行情": ["A股", "港股", "美股", "恒生", "道琼斯", "纳斯达克", "标普", "国债", "汇率", "离岸人民币", "美元指数", "原油", "黄金", "期货", "收盘", "指数"],
+    "国际市场": ["美国", "欧洲", "欧元区", "日本", "英国", "欧央行", "国际", "G7", "世贸", "IMF", "全球"],
+    "行业与公司": ["公司", "集团", "股份", "发布", "财报", "营收", "利润", "收购", "融资", "IPO", "上市", "芯片", "汽车", "地产", "新能源", "银行", "保险", "科技"],
+}
+
+
+def _rule_category(item: dict) -> str:
+    text = item["title"] + " " + item.get("summary_raw", "")
+    scores = {c: 0 for c in CATEGORIES}
+    for cat, kws in _KW.items():
+        for kw in kws:
+            if kw in text:
+                scores[cat] += 1
+    best = max(scores, key=scores.get)
+    return best if scores[best] > 0 else "行业与公司"
+
+
+def _fallback(item: dict) -> dict:
+    return {
+        **item,
+        "category": _rule_category(item),
+        "summary": item["title"],
+        "importance": 2,
+        "is_econ": True,
+    }
