@@ -26,7 +26,7 @@ UA = (
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
-def clean_html(s: str | None, limit: int = 400) -> str:
+def clean_html(s: str | None, limit: int = 1200) -> str:
     if not s:
         return ""
     txt = _TAG_RE.sub(" ", s)
@@ -94,3 +94,78 @@ def fetch_source(cfg: SourceCfg) -> list[dict]:
         )
     log.info("源[%s]抓到 %d 条有效条目", cfg.name, len(out))
     return out
+
+
+# ---------- 深度抓取: 重点新闻拉原文正文 ----------
+# 国常会/央行决议/重磅数据等,RSS 摘要不包含细节,需要原文页面正文
+DEEP_DIVE_KW = [
+    "国常会", "国务院常务会议", "李强主持", "中央政治局", "中央经济工作",
+    "央行", "人民银行", "美联储", "FOMC", "议息", "降准", "降息", "加息", "LPR",
+    "财政政策", "增量政策", "一揽子", "政治局会议",
+    "统计局", "CPI", "PPI", "PMI", "GDP", "非农", "社融",
+]
+
+
+def deep_fetch(url: str, timeout: int = 12) -> str:
+    """抓原文页面,提取正文文本。三层策略,失败返回空。
+
+    1) og:description / meta description —— 最稳定,任何页面都有
+    2) <article>/<main> 正文(服务器偶尔直出完整页面时)
+    3) JSON 数据块里的 content 字段
+    """
+    import re as _re
+
+    try:
+        resp = requests.get(
+            url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
+        )
+        resp.raise_for_status()
+        if resp.encoding and resp.encoding.lower() not in ("utf-8", "utf8"):
+            resp.encoding = resp.apparent_encoding or "utf-8"
+        html = resp.text
+
+        # 层1: meta description(最稳定)
+        m = _re.search(
+            r'<meta[^>]*(?:property="og:description"|name="description")[^>]*content="([^"]{40,})"',
+            html, _re.I,
+        )
+        if m:
+            desc = m.group(1).replace("&quot;", '"').replace("&amp;", "&").strip()
+            if len(desc) >= 40:
+                return desc[:1500]
+        # 层2: article/main 正文(服务器直出时)
+        h2 = _re.sub(r"<(script|style|nav|header|footer)[^>]*>.*?</\1>", " ", html, flags=_re.S | _re.I)
+        m = _re.search(r"<article[^>]*>(.+)</article>", h2, _re.S | _re.I)
+        if not m:
+            m = _re.search(r"<main[^>]*>(.+)</main>", h2, _re.S | _re.I)
+        text = ""
+        if m:
+            text = _TAG_RE.sub(" ", m.group(1))
+            text = _re.sub(r"\s+", " ", text).strip()
+            if len(text) > 200:
+                return text[:2000]
+
+        # 层3: JSON 里的 content
+        m3 = _re.search(r'"content"\s*:\s*"(.{200,}?)"', html)
+        if m3:
+            try:
+                c = m3.group(1).encode("latin-1", "ignore").decode("unicode_escape", "ignore")
+                c = _TAG_RE.sub(" ", c)
+                c = _re.sub(r"\s+", " ", c).strip()
+                if len(c) > 100:
+                    return c[:2000]
+            except Exception:
+                pass
+        return text if text else ""
+        text = (
+            text.replace("&nbsp;", " ").replace("&amp;", "&")
+            .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+            .replace("&#39;", "'")
+        )
+        return _re.sub(r"\s+", " ", text).strip()[:2000]
+    except Exception:
+        return ""
+
+
+def needs_deep_dive(title: str) -> bool:
+    return any(kw in title for kw in DEEP_DIVE_KW)
