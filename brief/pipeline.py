@@ -56,6 +56,18 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     window_items = [it for it in all_items if _in_w(it, window_start, window_end)]
     log.info("窗口过滤: %d -> %d 条", len(all_items), len(window_items))
 
+    # 2.5) 深度抓取：对重点政策/央行新闻拉原文正文（失败静默降级用 RSS 摘要）
+    from brief.fetch import deep_fetch, needs_deep_dive
+
+    deep_n = 0
+    for it in window_items:
+        if needs_deep_dive(it["title"]):
+            dt_text = deep_fetch(it["link"])
+            if dt_text and len(dt_text) > len(it.get("summary_raw", "")):
+                it["deep_text"] = dt_text
+                deep_n += 1
+    log.info("深度抓取: %d 条重点新闻获取原文正文", deep_n)
+
     # 3) 日程预告（用全量池 + 07:00 前已公开的约束）
     schedule_items = schedule.build_schedule(all_items, window_end.date())
 
