@@ -20,8 +20,9 @@ SYSTEM_PROMPT = """你是经济新闻编辑。对输入的新闻列表逐条输�
 "summary":"不超过60字的中文客观摘要","importance":1-5,"is_econ":true}]}
 规则：
 - importance：央行利率决议/重磅宏观数据/重大政策=5；常规宏观数据=4；重要公司/市场动向=3；一般行业=2；边缘=1
+- 国常会/政治局/央行决议这类政策新闻：summary 必须包含具体措施内容（如"部署X项措施，涉及…""通过《…》"），不能只复述"召开了会议"
 - is_econ=false 表示纯广告、纯行情快照、标题党、或与经济无关的社会新闻，将被过滤
-- summary 只陈述事实，不用惊叹号、不夸张、不使用"重磅/震惊"等词
+- summary 只陈述事实，优先使用 deep_text(原文正文)里的细节；不用惊叹号、不夸张、不使用"重磅/震惊"等词
 - 严格输出 JSON，不要 markdown 代码块"""
 
 
@@ -65,7 +66,8 @@ def enrich(items: list[dict], settings) -> list[dict]:
         {
             "idx": i,
             "title": it["title"],
-            "text": it["summary_raw"][:300],
+            "text": it["summary_raw"][:800],
+            "deep_text": it.get("deep_text", "")[:1500],  # 重点新闻的原文正文
             "source": it["source"],
         }
         for i, it in enumerate(items)
