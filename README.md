@@ -1,10 +1,10 @@
 # 每日经济简报（Daily Econ Brief）
 
-每天北京时间 **07:30** 自动生成一份经济简报，推送（邮件 / Telegram / 飞书 / 企业微信），并可部署到 GitHub Pages 留档。
+每天北京时间 **08:35** 自动生成一份经济简报，推送（邮件 / Telegram / 飞书 / 企业微信），并可部署到 GitHub Pages 留档。
 
-- 统计窗口：**昨天 15:00 ～ 今天 07:00**（Asia/Shanghai，**左闭右开**）
+- 统计窗口：**昨天 15:00 ～ 今天 08:30**（Asia/Shanghai，**左闭右开**）
 - 按**新闻发布时间**（非抓取时间）过滤；海外源正确换算时区
-- 内容：① 隔夜新闻（5 分类）② 今日日程预告（仅 07:00 前已公开预告的事件）
+- 内容：① 隔夜新闻（5 分类）② 今日国内日程预告（仅 08:30 前已公开预告的国内事件）
 - LLM 做摘要/分类/重要度（失败自动降级为原标题）
 - 幂等：同一天重复运行只推一次
 - 容错：单源失败只记日志，不影响整体
@@ -25,7 +25,7 @@ daily-brief/
 │   ├── fetch.py              # RSS 抓取（单源失败容错）
 │   ├── llm.py                # LLM 摘要/分类/重要度 + 规则降级
 │   ├── dedup.py              # 去重合并（URL + 标题 Jaccard，主来源按权威度）
-│   ├── schedule.py           # 今日日程预告（仅 07:00 前公开的预告）
+│   ├── schedule.py           # 今日国内日程预告（仅 08:30 前公开的国内事件）
 │   ├── render.py             # Markdown / 纯文本 / HTML 三格式渲染
 │   ├── push.py               # 四渠道推送（各自独立容错）
 │   ├── state.py              # 幂等标记 + 存档（data/<date>.marker.json）
@@ -33,7 +33,7 @@ daily-brief/
 ├── scripts/
 │   └── build_site.py         # archive → 静态站点（GitHub Pages 用，零依赖）
 ├── .github/workflows/
-│   └── daily-brief.yml       # cron 23:30 UTC + Pages 部署 + marker 回存
+│   └── daily-brief.yml       # cron 00:35 UTC + Pages 部署 + marker 回存
 └── data/                     # 运行产物（gitignore；CI 上单独 job 回存）
     ├── <date>.marker.json    # 幂等标记
     └── archive/<date>.md     # 每日简报存档
@@ -89,8 +89,8 @@ python run.py --selftest
 | T-1日 14:59:00 | **排除**（早于窗口起点） |
 | T-1日 15:00:00 | **保留**（左闭边界） |
 | T-1日 15:01:00 | **保留** |
-| T日 06:59:00 | **保留** |
-| T日 07:00:00 | **排除**（右开边界） |
+| T日 08:29:00 | **保留** |
+| T日 08:30:00 | **排除**（右开边界） |
 
 另三条验证海外 UTC 换算：UTC T-1日 06:59 = 北京 14:59 → 排除；UTC 07:01 = 北京 15:01 → 保留。
 
@@ -100,7 +100,7 @@ python run.py --selftest
 
 ```bash
 # 假设今天是 2026-11-27
-python run.py --dry-run --as-of "2026-11-27T07:30:00+08:00"
+python run.py --dry-run --as-of "2026-11-27T08:35:00+08:00"
 ```
 
 然后人工检查终端打印的简报：
