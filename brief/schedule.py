@@ -1,13 +1,14 @@
 """今日日程预告 —— 仅国内。
 
-数据来源：从中国新闻源（新浪7x24/华尔街见闻/东财）里提取「预告类」标题
-  —— 覆盖统计局数据发布、部委发布会/吹风会、重要论坛等
-  —— 只保留 08:30 前已公开的预告
-  —— 排除海外事件（美联储/欧央行等属国际新闻，不进国内日程）
+两个数据来源：
+1. 新浪7x24 的「重要财经信息提醒」快讯（每工作日 06:35 前后发布）
+   —— 格式固定：序号+时间+事件，是当日最完整的财经日历
+   —— 从中提取结构化日程，筛出国内事件（含海外作参考）
+2. 新闻法兜底：从普通新闻标题里提取「预告类」（统计局/部委发布会等）
 
 约束（重要）：
-- 只收录「今天（上海时区）」的国内事件
-- 事件有具体时间点的标注时间，无时间的标「时间待定」
+- 只收录「今天（上海时区）」的事件
+- 预告必须在 08:30 前已公开发布（新浪提醒 06:35 发布，天然满足）
 """
 from __future__ import annotations
 
@@ -31,8 +32,9 @@ _FOREIGN_KW = [
     "美联储", "FOMC", "欧央行", "欧洲央行", "日本央行", "日本", "美国", "欧洲",
     "欧元区", "英国", "英国央行", "澳洲联储", "澳大利亚", "加拿大央行", "非农",
     "韩国", "印度", "俄罗斯", "巴西", "ForexFactory",
+    "德国", "法国", "西班牙", "意大利", "瑞士", "瑞典", "荷兰", "加拿大", "新西兰", "墨西哥", "土耳其", "泰国", "越南", "印尼", "新加坡", "澳大利亚",
     "Fed", "ECB", "BOJ", "BOE", "RBA", "BOC",
-    "拉加德", "鲍威尔", "植田和男", "贝利",
+    "拉加德", "鲍威尔", "植田和男", "贝利", "植田", "道明证券", "芝加哥联储", "达拉斯联储",
 ]
 
 
@@ -132,8 +134,81 @@ def _mentions_today(title: str, today) -> bool:
 
 
 def build_schedule(news_items: list[dict], today) -> list[dict]:
-    """主入口：从中国新闻源提取国内预告（08:30 前已公开）。"""
+    """主入口：新浪财经提醒快讯(结构化) + 新闻法兜底。"""
     cutoff = datetime(today.year, today.month, today.day, 8, 30, tzinfo=SHANGHAI_TZ)
+
+    # 来源1: 新浪「重要财经信息提醒」快讯
+    from_reminder = _parse_sina_reminder(news_items, today, cutoff)
+
+    # 来源2: 新闻法兜底(结构化快讯没有的国内预告)
     from_news = build_schedule_from_news(news_items, today, cutoff)
-    from_news.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
-    return from_news[:15]
+
+    # 合并去重(标题前缀);国内优先,海外仅保留重磅(央行议息/重大数据)
+    seen = set()
+    domestic, foreign_big = [], []
+    for s in from_reminder + from_news:
+        key = s["title"][:16]
+        if key in seen:
+            continue
+        seen.add(key)
+        if s.get("detail") == "海外":
+            if _is_major_foreign(s["title"]):
+                foreign_big.append(s)
+        else:
+            domestic.append(s)
+    merged = domestic + foreign_big
+    merged.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
+    return merged[:15]
+
+
+# 海外只保留这种级别的(避免海外刷屏)
+_MAJOR_FOREIGN_KW = ["议息", "利率决议", "非农", "FOMC", "美联储", "欧央行", "日本央行"]
+
+
+def _is_major_foreign(title: str) -> bool:
+    return any(kw in title for kw in _MAJOR_FOREIGN_KW)
+
+
+def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
+    """解析新浪7x24 的「重要财经信息提醒」快讯。
+
+    格式: 【周一重要财经信息提醒（以下均为北京时间）】 ① 07:50 日本...； ② ...
+    该快讯每工作日 06:35 前后发布 → 天然满足「08:30 前已公开」约束。
+    返回国内事件(带具体时间)；海外事件作为参考也保留(标注海外)。
+    """
+    out = []
+    for it in items:
+        title = it["title"]
+        if "财经信息提醒" not in title and "重要财经信息" not in title:
+            continue
+        if it["published"].date() != today or it["published"] >= cutoff:
+            continue
+        # 序号切分: ①②③... 或 1. 2. 3.
+        body = it.get("summary_raw", "") + " " + title
+        parts = re.split(r"[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]", body)
+        for p in parts:
+            p = p.strip().rstrip("；;。")
+            m = re.match(r"(\d{1,2}):(\d{2})\s*(.+)", p)
+            if not m:
+                continue
+            hh, mi, desc = int(m.group(1)), int(m.group(2)), m.group(3).strip()
+            if not (0 <= hh <= 23 and 0 <= mi <= 59):
+                continue
+            try:
+                ev_time = datetime(today.year, today.month, today.day, hh, mi, tzinfo=SHANGHAI_TZ)
+            except ValueError:
+                continue
+            is_dom = is_domestic(desc)
+            out.append(
+                {
+                    "title": desc[:60],
+                    "time": ev_time,
+                    "source": "新浪财经日历",
+                    "link": it["link"],
+                    "impact": "国内" if is_dom else "海外",
+                    "detail": "国内" if is_dom else "海外",
+                }
+            )
+        break  # 只取第一条提醒快讯
+    log.info("新浪财经提醒快讯: 提取 %d 个事件(国内 %d)", len(out), sum(1 for x in out if x["detail"] == "国内"))
+    return out
