@@ -156,8 +156,7 @@ def md_to_html(md: str) -> str:
                     body_txt = re.sub(r"（重要度[:：][^）]+）", "", rest).strip()
                     out.append(
                         f'<div class="sched"><div class="tm">{inline(tm)}</div>'
-                        f'<div class="tx">{inline(body_txt)}</div>'
-                        f'<div class="im">{inline(imp)}</div></div>'
+                        f'<div class="tx">{inline(body_txt)}</div></div>'
                     )
                 else:
                     out.append(f'<div class="sched"><div class="tm">--</div><div class="tx">{inline(content)}</div></div>')
