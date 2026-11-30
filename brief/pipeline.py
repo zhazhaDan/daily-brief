@@ -63,8 +63,11 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     for it in window_items:
         if needs_deep_dive(it["title"]):
             dt_text = deep_fetch(it["link"])
-            if dt_text and len(dt_text) > len(it.get("summary_raw", "")):
-                it["deep_text"] = dt_text
+            if dt_text:
+                # 两路内容合并去重: RSS 摘要 + 原文正文(可能互补,RSS 有导语,原文有细节)
+                rss = it.get("summary_raw", "")
+                merged = f"{rss}\n{dt_text}" if rss not in dt_text else dt_text
+                it["deep_text"] = merged
                 deep_n += 1
     log.info("深度抓取: %d 条重点新闻获取原文正文", deep_n)
 
