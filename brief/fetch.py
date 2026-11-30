@@ -1,26 +1,31 @@
-"""RSS 抓取：feedparser + requests，单源失败只记日志不中断。
+"""RSS/JSON 抓取：feedparser + requests，单源失败只记日志不中断。
 
 容错设计：
 - 超时 / 非 200 / 解析失败 → 记 warning，返回 []
-- HTML 反爬页面（36kr 等）feedparser 会解析出 0 条 → 同样返回 []，不报错
+- HTML 反爬页面 → feedparser 解析出 0 条 → 返回 []，不报错
 - 条目缺发布时间 → 记 warning 并丢弃（无法判断窗口，宁缺毋滥）
+
+特殊适配器：
+- sina724:   新浪财经7x24 JSON API，按页翻到窗口起点
+- eastmoney: 东方财富快讯 JSON API
 """
 from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timedelta
 
 import feedparser
 import requests
 
 from brief.config import SourceCfg
-from brief.timeutil import entry_published_sh
+from brief.timeutil import SHANGHAI_TZ, entry_published_sh
 
 log = logging.getLogger("brief.fetch")
 
 UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0 Safari/537.36 DailyEconBrief/1.0"
+    "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 )
 
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -41,8 +46,98 @@ def clean_html(s: str | None, limit: int = 1200) -> str:
     return re.sub(r"\s+", " ", txt).strip()[:limit]
 
 
-def fetch_source(cfg: SourceCfg) -> list[dict]:
+# ---------- 新浪 7x24 JSON 适配器 ----------
+
+def _sina_dt(s: str) -> datetime | None:
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=SHANGHAI_TZ)
+    except (ValueError, TypeError):
+        return None
+
+
+def fetch_sina724(cfg: SourceCfg, window_start) -> list[dict]:
+    """新浪7x24 快讯。翻页直到覆盖窗口起点(昨天15:00),上限 max_pages。"""
+    out: list[dict] = []
+    max_pages = getattr(cfg, "max_pages", 40)
+    session = requests.Session()
+    session.headers.update({"User-Agent": UA})
+    base = cfg.url  # https://zhibo.sina.com.cn/api/zhibo/feed
+    for page in range(1, max_pages + 1):
+        try:
+            r = session.get(
+                f"{base}?page={page}&page_size=50&zhibo_id=152&tag_id=0",
+                timeout=cfg.fetch_timeout,
+            )
+            items = r.json()["result"]["data"]["feed"]["list"]
+        except Exception as e:
+            log.warning("新浪7x24 第%d页失败: %s", page, e)
+            break
+        if not items:
+            break
+        for it in items:
+            t = _sina_dt(it.get("create_time", ""))
+            txt = clean_html(it.get("rich_text", ""), 600)
+            if not t or not txt:
+                continue
+            out.append(
+                {
+                    "title": txt[:80],
+                    "link": f"https://finance.sina.com.cn/7x24/?id={it.get('id','')}",
+                    "published": t,
+                    "summary_raw": txt,
+                    "source": cfg.name,
+                    "authority": cfg.authority,
+                    "hint_categories": cfg.categories,
+                }
+            )
+        oldest = _sina_dt(items[-1]["create_time"])
+        if oldest and window_start and oldest < window_start:
+            break
+    log.info("源[%s]翻 %d 页, 抓到 %d 条", cfg.name, page, len(out))
+    return out
+
+
+# ---------- 东方财富快讯 JSON 适配器 ----------
+
+def fetch_eastmoney(cfg: SourceCfg, window_start) -> list[dict]:
+    out = []
+    try:
+        r = requests.get(cfg.url, timeout=cfg.fetch_timeout, headers={"User-Agent": UA})
+        items = r.json().get("data", {}).get("fastNewsList", [])
+    except Exception as e:
+        log.warning("源[%s]失败: %s", cfg.name, e)
+        return []
+    for it in items:
+        t = _sina_dt(it.get("showTime", ""))
+        title = clean_html(it.get("title", ""), 120)
+        if not t or not title:
+            continue
+        summary = clean_html(it.get("summary", it.get("title", "")), 400)
+        out.append(
+            {
+                "title": title,
+                "link": it.get("url", "https://kuaixun.eastmoney.com/"),
+                "published": t,
+                "summary_raw": summary,
+                "source": cfg.name,
+                "authority": cfg.authority,
+                "hint_categories": cfg.categories,
+            }
+        )
+    log.info("源[%s]抓到 %d 条", cfg.name, len(out))
+    return out
+
+
+def fetch_source(cfg: SourceCfg, window_start=None) -> list[dict]:
     """抓一个源，返回标准化条目列表（失败返回 []）。"""
+    stype = getattr(cfg, "type", "") or ""
+
+    if stype == "sina724":
+        return fetch_sina724(cfg, window_start)
+    if stype == "eastmoney":
+        return fetch_eastmoney(cfg, window_start)
+
+    # ---------- 默认: RSS ----------
     try:
         resp = requests.get(
             cfg.url,
@@ -76,16 +171,14 @@ def fetch_source(cfg: SourceCfg) -> list[dict]:
             log.info("源[%s]条目缺发布时间，丢弃: %s", cfg.name, title[:40])
             continue
         summary = clean_html(
-            getattr(e, "summary", "")
-            or getattr(e, "description", "")
-            or "",
-            400,
+            getattr(e, "summary", "") or getattr(e, "description", "") or "",
+            1200,
         )
         out.append(
             {
                 "title": title,
                 "link": link,
-                "published": pub,  # 上海时区 aware datetime
+                "published": pub,
                 "summary_raw": summary,
                 "source": cfg.name,
                 "authority": cfg.authority,
@@ -143,6 +236,7 @@ def deep_fetch(url: str, timeout: int = 12) -> str:
             desc = m.group(1).replace("&quot;", '"').replace("&amp;", "&").strip()
             if len(desc) >= 40:
                 return desc[:1500]
+
         # 层2: article/main 正文(服务器直出时)
         h2 = _re.sub(r"<(script|style|nav|header|footer)[^>]*>.*?</\1>", " ", html, flags=_re.S | _re.I)
         m = _re.search(r"<article[^>]*>(.+)</article>", h2, _re.S | _re.I)
@@ -167,12 +261,6 @@ def deep_fetch(url: str, timeout: int = 12) -> str:
             except Exception:
                 pass
         return text if text else ""
-        text = (
-            text.replace("&nbsp;", " ").replace("&amp;", "&")
-            .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
-            .replace("&#39;", "'")
-        )
-        return _re.sub(r"\s+", " ", text).strip()[:2000]
     except Exception:
         return ""
 
