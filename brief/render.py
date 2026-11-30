@@ -60,9 +60,8 @@ def render_markdown(brief_date, window_start, window_end, news: list[dict], sche
     else:
         for s in schedule:
             t = s["time"].strftime("%H:%M") if s.get("time") else "时间待定"
-            detail = f"（{s['detail']}）" if s.get("detail") else ""
             lines.append(
-                f"- {t}｜{s['title']}{detail} [来源]({s['link']})"
+                f"- {t}｜{s['title']} [来源]({s['link']})"
             )
     lines.append("")
     lines.append("---")
