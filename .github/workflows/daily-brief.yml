@@ -63,6 +63,14 @@ jobs:
           mkdir -p site
           python scripts/build_site.py data/archive site
 
+      # ---------- 产物传给 commit-marker job ----------
+      - name: Upload data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: brief-data
+          path: data/
+          retention-days: 3
+
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
@@ -90,10 +98,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Download data artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: brief-data
+          path: brief-data
       - name: Commit marker & archive
         run: |
           git config user.name "brief-bot"
           git config user.email "brief-bot@users.noreply.github.com"
+          # 用 build job 的产物覆盖仓库里的 data/(幂等标记+存档)
+          if [ -d brief-data ]; then
+            rm -rf data
+            mkdir -p data
+            cp -r brief-data/. data/
+          fi
           git add data/ || true
           if git diff --cached --quiet; then
             echo "无变更（幂等跳过或已提交）"
