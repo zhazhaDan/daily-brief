@@ -21,9 +21,18 @@ _FILLER = {
 
 
 def norm_url(u: str) -> str:
-    """去掉协议、query、fragment 的 URL 骨架（小写）。"""
-    u = re.sub(r"[?#].*$", "", u)
+    """URL 归一化：去协议/fragment，但保留 query 中的 id 类参数。
+
+    （新浪7x24 的链接只靠 ?id= 区分，剥掉 query 会把几百条并成一条）
+    """
+    u = re.sub(r"#.*$", "", u)
     u = re.sub(r"^https?://", "", u)
+    # 保留 id 类参数,丢弃跟踪参数(utm 等)
+    m = re.search(r"[?&](id|aid|article_id|docid|item_id)=([^&#]+)", u, re.I)
+    if m:
+        base = re.sub(r"[?#].*$", "", u)
+        return f"{base}?id={m.group(2)}".rstrip("/").lower()
+    u = re.sub(r"\?.*$", "", u)
     return u.rstrip("/").lower()
 
 
@@ -108,7 +117,12 @@ def dedup(items: list[dict], title_sim: float = 0.35, hours_apart: float = 48.0)
                 abs((it["published"] - rep["published"]).total_seconds()) <= hours_apart * 3600
             )
             na, nb = norm_title(it["title"]), norm_title(rep["title"])
-            same_title = jaccard(na, nb) >= title_sim or _key_overlap(na, nb)
+            # 快讯类短标题(新浪7x24等)只按高相似度或同URL合并,禁用关键词法
+            # —— 避免"市场消息:"前缀的碎讯把几百条吸进同一组
+            is_short = len(it["title"]) < 25 or len(rep["title"]) < 25
+            same_title = jaccard(na, nb) >= title_sim
+            if not is_short:
+                same_title = same_title or _key_overlap(na, nb)
             if same_url or (same_title and close_time):
                 g.append(it)
                 placed = True
