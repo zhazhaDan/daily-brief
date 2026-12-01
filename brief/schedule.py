@@ -253,7 +253,8 @@ def _is_meeting(title: str) -> bool:
 
 
 # 海外只保留这种级别的(避免海外刷屏)
-_MAJOR_FOREIGN_KW = ["议息", "利率决议", "非农", "FOMC", "美联储", "欧央行", "日本央行"]
+_MAJOR_FOREIGN_KW = ["议息", "利率决议", "非农", "FOMC", "美联储", "欧央行", "日本央行",
+                     "听证会", "国会", "众议院", "参议院", "黄仁勋", "美联储主席", "财政部长"]
 
 
 def _is_major_foreign(title: str) -> bool:
