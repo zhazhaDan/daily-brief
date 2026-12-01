@@ -145,8 +145,8 @@ def build_schedule_from_news(items: list[dict], today, cutoff) -> list[dict]:
         # 排除纯社会新闻(选举/典礼/集会类)
         if not _is_econ_schedule(title):
             continue
-        # 新闻法只收国内会议(海外会议靠新浪提醒快讯收录重磅)
-        if not is_domestic(title):
+        # 国内会议全收;海外只收重磅(听证会/央行讲话/巨头CEO)
+        if not is_domestic(title) and not _is_major_foreign(title):
             continue
         key = title[:20]
         if key in seen:
@@ -178,6 +178,11 @@ def _has_other_date(text: str, today) -> bool:
     # N日后/下周/明日/明年/X月X日(无"日"字)
     if _re.search(r"(\d+)日[后前]|下周|明日|明年|后天|\d{4}年\d{1,2}月\d{1,2}日", text):
         return True
+    # 星期几: 非今天的星期(如今天是周二,出现"周五"就是别的天)
+    today_wd = _WEEKDAY_ZH[today.weekday()]
+    for wd in _WEEKDAY_ZH.values():
+        if wd != today_wd and wd in text:
+            return True
     return False
 
 
@@ -186,10 +191,13 @@ def _mentions_today(title: str, today) -> bool:
     return any(k in title for k in kw)
 
 
+_WEEKDAY_ZH = {0: "周一", 1: "周二", 2: "周三", 3: "周四", 4: "周五", 5: "周六", 6: "周日"}
+
+
 def _mentions_today_text(title: str, summary: str, today) -> bool:
-    """标题或摘要里提到今天。"""
+    """标题或摘要里提到今天(含星期几的说法)。"""
     text = f"{title} {summary or ''}"
-    kw = ["今日", "今天", f"{today.month}月{today.day}日", "本交易日"]
+    kw = ["今日", "今天", f"{today.month}月{today.day}日", "本交易日", _WEEKDAY_ZH[today.weekday()]]
     return any(k in text for k in kw)
 
 
