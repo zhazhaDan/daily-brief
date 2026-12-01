@@ -138,12 +138,16 @@ def build_schedule_from_news(items: list[dict], today, cutoff) -> list[dict]:
         if ev_time is not None and ev_time.date() != today:
             continue  # 标题里有明确时间且不是今天 → 排除
         # 排除标题里写"其他日期"的(11月27日召开/12月6日举行)
-        if _has_other_date(title + " " + it.get("summary_raw", ""), today):
+        # 只查标题(摘要太长,常带出无关的后续安排日期,如"周四还有一场")
+        if _has_other_date(title, today):
             continue
         if ev_time is None and not _mentions_today_text(title, it.get("summary_raw", ""), today):
             continue  # 没时间也没写今日 → 不确定,排除
         # 排除纯社会新闻(选举/典礼/集会类)
         if not _is_econ_schedule(title):
+            continue
+        # 排除汇总/回顾类快讯(隔夜要闻一览不是会议预告)
+        if any(k in title for k in ["要闻一览", "隔夜", "回顾", "盘点", "早知道", "晚报", "晨报"]):
             continue
         # 国内会议全收;海外只收重磅(听证会/央行讲话/巨头CEO)
         if not is_domestic(title) and not _is_major_foreign(title):
@@ -152,9 +156,13 @@ def build_schedule_from_news(items: list[dict], today, cutoff) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
+        # 标题精简:【】内的核心 + 前80字
+        short = re.sub(r"^【|】.*$", "", title).strip()
+        if not short or len(short) < 8:
+            short = title[:80]
         out.append(
             {
-                "title": title,
+                "title": short[:80],
                 "time": ev_time,
                 "source": it["source"],
                 "link": it["link"],
