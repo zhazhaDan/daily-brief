@@ -5,7 +5,9 @@ name: daily-brief
 # GitHub Actions cron 用 UTC，且可能延迟 5~15 分钟，属正常
 on:
   schedule:
+    # GitHub 高负载时段 cron 可能延迟/丢弃,双保险:主 08:35,补 09:05
     - cron: "35 0 * * *"   # 00:35 UTC = 北京 08:35
+    - cron: "5 1 * * *"    # 01:05 UTC = 北京 09:05(兜底,幂等保证不会重复推送)
   workflow_dispatch: {}       # 手动触发（首次部署/调试用）
 
 permissions:
