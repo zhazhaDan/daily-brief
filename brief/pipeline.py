@@ -162,7 +162,8 @@ def _select_balanced(items: list[dict], total: int) -> list[dict]:
     def rank(x):
         imp = x.get("importance", 0)
         rich = 2 if len(x.get("summary_raw", "")) > 150 else (1 if len(x["title"]) > 30 else 0)
-        return (-imp, -rich, -x["published"].timestamp())
+        # 段内时间升序: 早段从15点取到19点,晚段从凌晨取到早晨 → 时段内部也覆盖
+        return (-imp, -rich, x["published"].timestamp())
 
     buckets = {0: [], 1: [], 2: []}
     for it in items:
