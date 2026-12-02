@@ -144,5 +144,11 @@ def dedup(items: list[dict], title_sim: float = 0.35, hours_apart: float = 48.0)
         primary["others"] = others
         primary["dup_count"] = len(g)
         out.append(primary)
-    out.sort(key=lambda x: (-x.get("importance", 0), x["published"]))
+    # 排序: 重要度降序 → 长文报道优先(碎快讯标题短) → 时间降序
+    def rank(x):
+        imp = x.get("importance", 0)
+        text_rich = 2 if len(x.get("summary_raw", "")) > 150 else (1 if len(x["title"]) > 30 else 0)
+        return (-imp, -text_rich, -x["published"].timestamp())
+
+    out.sort(key=rank)
     return out
