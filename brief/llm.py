@@ -64,9 +64,15 @@ _MARKET_SNAPSHOT_RE = re.compile(
 
 
 def _is_market_snapshot(title: str) -> bool:
-    """纯行情/数据快照:收盘播报、单条小数据。这些不进简报。"""
+    """纯行情/数据快照:收盘播报、单条小数据。这些不进简报。
+
+    注意区分: 公司业绩新闻(含公司主体词)不是快照。
+    """
     t = title.strip()
-    # 单句数据播报(含"环比/同比/预期"且很短)
+    # 公司/机构主体 → 不是快照(是业绩/公司新闻)
+    if re.search(r"公司|科技|集团|银行|证券|企业|有限|股份", t):
+        return False
+    # 单句数据播报(含"环比/同比"且很短)
     if len(t) < 40 and re.search(r"环比|同比", t) and re.search(r"[\d.]+%", t):
         return True
     return bool(_MARKET_SNAPSHOT_RE.search(t))
