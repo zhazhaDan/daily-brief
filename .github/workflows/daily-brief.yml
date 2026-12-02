@@ -38,6 +38,9 @@ jobs:
       - name: Install deps
         run: pip install -r requirements.txt
 
+      - name: Regression test
+        run: python scripts/regression_test.py
+
       - name: Run brief
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
