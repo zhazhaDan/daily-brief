@@ -81,7 +81,17 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     schedule_items = schedule.build_schedule(all_items, window_end.date())
 
     # 4) LLM 加工（失败自动降级）
-    enriched = llm.enrich(window_items, settings)
+    # 成本控制: 先去重 + 规则预筛快照,把候选压到 LLM_CANDIDATES(默认200)再喂 LLM
+    from brief.llm import _is_market_snapshot
+
+    pre = [i for i in window_items if not _is_market_snapshot(i["title"])]
+    pre = dedup.dedup(pre)
+    llm_cap = __import__("os").environ.get("LLM_CANDIDATES", "200")
+    cap = int(llm_cap) if llm_cap.isdigit() else 200
+    # 候选也分时段均衡(否则早期的进不了 LLM)
+    candidates = _select_balanced(pre, cap) if len(pre) > cap else pre
+    log.info("LLM 候选压缩: 窗口%d -> 预筛%d -> LLM处理%d", len(window_items), len(pre), len(candidates))
+    enriched = llm.enrich(candidates, settings)
 
     # 5) 过滤非经济/广告/标题党
     econ_items = [it for it in enriched if it.get("is_econ", True)]
@@ -90,8 +100,8 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     # 6) 去重合并
     merged = dedup.dedup(econ_items)
 
-    # 7) 截断到 max 条（按重要度，超出截断）
-    top = merged[: settings.max_news]
+    # 7) 截断到 max 条: 分时段选取,保证全天覆盖(避免单一时段霸屏)
+    top = _select_balanced(merged, settings.max_news)
     log.info("去重 %d -> %d, 截断后 %d 条", len(econ_items), len(merged), len(top))
 
     # 8) 渲染
@@ -127,6 +137,54 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
         "archive": str(arch),
         "markdown": md,
     }
+
+
+def _select_balanced(items: list[dict], total: int) -> list[dict]:
+    """分 3 个时段均衡选取,保证 15:00~08:30 全窗口覆盖。
+
+    时段: 早段(15-20点) / 中段(20-02点) / 晚段(02-08:30)
+    各时段按(重要度,长文,时间)排序后轮流取,不足的时段由剩余补齐。
+    """
+    if len(items) <= total:
+        return items
+    import datetime as dt
+
+    from brief.timeutil import SHANGHAI_TZ
+
+    day_start = items[0]["published"].date() if items else None
+    def seg(it):
+        h = it["published"].hour
+        # 15-20 → 早段(昨日盘后) ; 20-02 → 中段(欧美盘) ; 02-08 → 晚段(今晨)
+        if 15 <= h < 20: return 0
+        if h >= 20 or h < 2: return 1
+        return 2
+
+    def rank(x):
+        imp = x.get("importance", 0)
+        rich = 2 if len(x.get("summary_raw", "")) > 150 else (1 if len(x["title"]) > 30 else 0)
+        return (-imp, -rich, -x["published"].timestamp())
+
+    buckets = {0: [], 1: [], 2: []}
+    for it in items:
+        buckets[seg(it)].append(it)
+    for b in buckets.values():
+        b.sort(key=rank)
+
+    out = []
+    # 轮流取(3段均衡)
+    idx = {0: 0, 1: 0, 2: 0}
+    while len(out) < total:
+        picked = False
+        for s in (0, 1, 2):
+            if idx[s] < len(buckets[s]):
+                out.append(buckets[s][idx[s]])
+                idx[s] += 1
+                picked = True
+                if len(out) >= total:
+                    break
+        if not picked:
+            break
+    return out
 
 
 def _in_w(it: dict, start, end) -> bool:
