@@ -21,7 +21,11 @@ SYSTEM_PROMPT = """你是经济新闻编辑。对输入的新闻列表逐条输�
 规则：
 - importance：央行利率决议/重磅宏观数据/重大政策=5；常规宏观数据=4；重要公司/市场动向=3；一般行业=2；边缘=1
 - 国常会/政治局/央行决议这类政策新闻：summary 必须包含具体措施内容（如"部署X项措施，涉及…""通过《…》"），不能只复述"召开了会议"
-- is_econ=false 表示纯广告、纯行情快照、标题党、或与经济无关的社会新闻，将被过滤
+- is_econ=false 的情形（将被过滤，从严判定）：
+  * 纯行情快照："A股收盘/午盘收盘/期货收盘/涨跌数据罗列/某指数涨X%"这类无分析无事件的价格播报
+  * 单条小国数据快讯：仅一句"土耳其GDP+3%"式播报，无背景无影响分析
+  * 纯广告、标题党、社会新闻
+- 长文报道(华尔街见闻文章类)与碎快讯要区分：快讯默认 importance 不超过 2，除非是重磅事件首发
 - summary 只陈述事实，优先使用 deep_text(原文正文)里的细节；不用惊叹号、不夸张、不使用"重磅/震惊"等词
 - 严格输出 JSON，不要 markdown 代码块"""
 
@@ -50,6 +54,24 @@ def _strip_fences(s: str) -> str:
     return s
 
 
+# 纯行情快照特征(不进简报)
+_MARKET_SNAPSHOT_RE = re.compile(
+    r"(A股收盘|A股午盘|午盘收盘|收盘.*涨|收盘.*跌|期货收盘|涨跌互现|"
+    r"三大指数|沪指.*[+\x2d－]\d|收盘报|开盘报|盘中.*%|"
+    r"环比.*前值|同比.*预期.*前值|"
+    r"^【?商品期货|^【?股指期货)"
+)
+
+
+def _is_market_snapshot(title: str) -> bool:
+    """纯行情/数据快照:收盘播报、单条小数据。这些不进简报。"""
+    t = title.strip()
+    # 单句数据播报(含"环比/同比/预期"且很短)
+    if len(t) < 40 and re.search(r"环比|同比", t) and re.search(r"[\d.]+%", t):
+        return True
+    return bool(_MARKET_SNAPSHOT_RE.search(t))
+
+
 def enrich(items: list[dict], settings, batch_size: int = 30) -> list[dict]:
     """批量做摘要/分类/重要度。降级时保留原 title，分类走规则。
 
@@ -62,6 +84,13 @@ def enrich(items: list[dict], settings, batch_size: int = 30) -> list[dict]:
     if not settings.llm_api_key:
         log.info("未配置 LLM_API_KEY，走降级模式（原标题+规则分类）")
         return [_fallback(i) for i in items]
+
+    # 规则预过滤: 纯行情快照不浪费 LLM 调用
+    filtered = [i for i in items if not _is_market_snapshot(i["title"])]
+    dropped = len(items) - len(filtered)
+    if dropped:
+        log.info("预过滤纯行情快照: 丢弃 %d 条", dropped)
+    items = filtered
 
     out: list[dict] = []
     for start in range(0, len(items), batch_size):
