@@ -59,7 +59,7 @@ def render_markdown(brief_date, window_start, window_end, news: list[dict], sche
         lines.append("今日暂无已公开预告的重要经济事件。")
     else:
         for s in schedule:
-            t = s["time"].strftime("%H:%M") if s.get("time") else "今日"
+            t = s["time"].strftime("%H:%M") if s.get("time") else (s.get("time_note") or "今日·时间待公布")
             lines.append(
                 f"- {t}｜{s['title']} [来源]({s['link']})"
             )
