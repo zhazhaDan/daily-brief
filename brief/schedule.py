@@ -209,12 +209,32 @@ def _mentions_today_text(title: str, summary: str, today) -> bool:
     return any(k in text for k in kw)
 
 
+def _already_started(news_items: list[dict], title: str) -> bool:
+    """检查事件是否昨天已开始(有"抵达/已接受/已开始"的过去式报道)。
+    例: 黄仁勋闭门问询在昨日快讯里已有"抵达国会接受闭门质询"——不进今日预告。
+    """
+    key_chars = set(title[:10])
+    past_kw = ["已抵达", "已接受", "已开始", "已举行", "已召开", "走进", "接受闭门质询", "已作证", "已闭门"]
+    for it in news_items:
+        it_title = it["title"]
+        # 主题相关(前10字重叠≥3)且是过去式报道
+        overlap = key_chars & set(it_title[:16])
+        if len(overlap) >= 3 and any(k in it_title for k in past_kw):
+            return True
+    return False
+
+
 def build_schedule(news_items: list[dict], today) -> list[dict]:
     """主入口：新浪财经提醒快讯(结构化) + 新闻法兜底。"""
     cutoff = datetime(today.year, today.month, today.day, 8, 30, tzinfo=SHANGHAI_TZ)
 
     # 来源1: 新浪「重要财经信息提醒」快讯
     from_reminder = _parse_sina_reminder(news_items, today, cutoff)
+    # "时间待定"事件: 若昨日已开始(有过去式报道)则不进今日预告
+    from_reminder = [
+        s for s in from_reminder
+        if s.get("time") or not _already_started(news_items, s["title"])
+    ]
 
     # 来源2: 新闻法兜底(结构化快讯没有的国内预告)
     from_news = build_schedule_from_news(news_items, today, cutoff)
@@ -289,6 +309,7 @@ def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
         parts = re.split(r"[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]", body)
         for p in parts:
             p = p.strip().rstrip("；;。")
+            note_time = None
             m = re.match(r"(\d{1,2}):(\d{2})\s*(.+)", p)
             ev_time = None
             if m:
@@ -300,10 +321,17 @@ def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
                 except ValueError:
                     continue
             else:
-                # "时间待定 XXX" / "美股盘前 XXX" / "次日XX:XX XXX" 等无钟点格式
+                # "时间待定 XXX" / "美股盘前 XXX" / "美股盘后 XXX" 等无钟点格式
                 m2 = re.match(r"(时间待定|美股盘前|美股盘后|待定)\s*(.+)", p)
                 if m2:
                     desc = m2.group(2).strip()
+                    # 盘前/盘后事件给出参考时间(北京时间)
+                    if "盘前" in p and "美股" in p:
+                        note_time = "盘前(约21:30起)"
+                    elif "盘后" in p and "美股" in p:
+                        note_time = "盘后(约凌晨4点起)"
+                    else:
+                        note_time = None
                 else:
                     continue
             if not desc or len(desc) < 6:
@@ -313,6 +341,7 @@ def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
                 {
                     "title": desc[:70],
                     "time": ev_time,
+                    "time_note": note_time,
                     "source": "新浪财经日历",
                     "link": it["link"],
                     "impact": "国内" if is_dom else "海外",
