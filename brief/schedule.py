@@ -242,6 +242,7 @@ _MEETING_KW = [
     "会议", "论坛", "峰会", "股东大会", "说明会", "辩论", "问答",
     "致辞", "座谈", "研讨会", "开幕", "开市", "直播",
     "召开", "主持", "例会", "全会", "常委会", "国常会",
+    "对话会", "圆桌", "路演", "业绩会", "问询", "作证", "答记者问",
 ]
 
 # 纯数据发布(有结果时间无"会议开始"概念,排除)
@@ -289,19 +290,28 @@ def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
         for p in parts:
             p = p.strip().rstrip("；;。")
             m = re.match(r"(\d{1,2}):(\d{2})\s*(.+)", p)
-            if not m:
-                continue
-            hh, mi, desc = int(m.group(1)), int(m.group(2)), m.group(3).strip()
-            if not (0 <= hh <= 23 and 0 <= mi <= 59):
-                continue
-            try:
-                ev_time = datetime(today.year, today.month, today.day, hh, mi, tzinfo=SHANGHAI_TZ)
-            except ValueError:
+            ev_time = None
+            if m:
+                hh, mi, desc = int(m.group(1)), int(m.group(2)), m.group(3).strip()
+                if not (0 <= hh <= 23 and 0 <= mi <= 59):
+                    continue
+                try:
+                    ev_time = datetime(today.year, today.month, today.day, hh, mi, tzinfo=SHANGHAI_TZ)
+                except ValueError:
+                    continue
+            else:
+                # "时间待定 XXX" / "美股盘前 XXX" / "次日XX:XX XXX" 等无钟点格式
+                m2 = re.match(r"(时间待定|美股盘前|美股盘后|待定)\s*(.+)", p)
+                if m2:
+                    desc = m2.group(2).strip()
+                else:
+                    continue
+            if not desc or len(desc) < 6:
                 continue
             is_dom = is_domestic(desc)
             out.append(
                 {
-                    "title": desc[:60],
+                    "title": desc[:70],
                     "time": ev_time,
                     "source": "新浪财经日历",
                     "link": it["link"],
