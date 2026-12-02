@@ -46,6 +46,13 @@ a:hover{text-decoration:underline}
 .foot{margin-top:36px;text-align:center;color:var(--muted);font-size:12.5px}
 .foot a{color:var(--muted)}
 
+/* ---------- 刷新控件 ---------- */
+.refresh-row{display:flex;align-items:center;gap:12px;margin:-14px 4px 18px;transition:transform .2s}
+.btn-refresh{background:var(--card);border:1.5px solid var(--accent);color:var(--accent);font-size:13.5px;font-weight:600;padding:7px 18px;border-radius:99px;cursor:pointer;transition:all .15s}
+.btn-refresh:hover{background:var(--accent);color:#fff}
+.btn-refresh:disabled{opacity:.55;cursor:wait}
+.update-status{color:var(--muted);font-size:12.5px}
+
 /* ---------- 详情页 ---------- */
 .back{display:inline-block;margin-bottom:14px;color:var(--muted);font-size:13.5px;padding:6px 14px 6px 10px;background:var(--card);border:1px solid var(--border);border-radius:99px}
 .back:hover{color:var(--blue);text-decoration:none}
@@ -260,9 +267,83 @@ def build_index(files: list[Path], outp: Path) -> None:
     <div class="stat"><b>50</b><span>条上限</span></div>
   </div>
 </div>
+<div class="refresh-row">
+  <button id="btn-refresh" class="btn-refresh" onclick="doRefresh()">⟳ 刷新</button>
+  <span id="status" class="update-status">检查更新中…</span>
+</div>
 <div class="list-head"><h2>往期简报</h2><span>共 {len(files)} 期</span></div>
 {"".join(items)}
-<p class="foot">由 GitHub Actions 自动生成 · 数据来自公开 RSS · <a href="https://github.com/zhazhaDan/daily-brief" target="_blank">源码</a></p>"""
+<p class="foot">由 GitHub Actions 自动生成 · 数据来自公开 RSS · <a href="https://github.com/zhazhaDan/daily-brief" target="_blank">源码</a></p>
+<script>
+(function() {{
+  var pulling = false, startX = 0, startY = 0;
+
+  function setStatus(txt, ok) {{
+    var el = document.getElementById('status');
+    if (el) {{
+      el.textContent = txt;
+      el.style.color = ok === true ? '#2e7d32' : (ok === false ? '#c0392b' : 'var(--muted)');
+    }}
+  }}
+
+  window.doRefresh = function() {{
+    var btn = document.getElementById('btn-refresh');
+    if (btn) {{ btn.disabled = true; btn.textContent = '⟳ 刷新中…'; }}
+    setStatus('正在获取最新内容…', null);
+    // 加时间戳参数绕过缓存
+    fetch('index.html?nocache=' + Date.now(), {{cache: 'no-store'}})
+      .then(function(r) {{ return r.text(); }})
+      .then(function(htmlText) {{
+        // 解析最新一期日期
+        var m = htmlText.match(/briefs\\/(\\d{{4}}-\\d{{2}}-\\d{{2}})\\.html/);
+        var latest = m ? m[1] : '';
+        // 对比当前页面显示的最新期
+        var cur = document.querySelector('.card .date b');
+        var curDate = cur ? (cur.textContent.match(/\\d+/g) || []) : [];
+        var curStr = curDate.length >= 3
+          ? curDate[0] + '-' + (curDate[1].length < 2 ? '0' + curDate[1] : curDate[1]) + '-' + (curDate[2].length < 2 ? '0' + curDate[2] : curDate[2])
+          : '';
+        if (latest && latest !== curStr) {{
+          setStatus('发现新版 (' + latest + ')，正在加载…', true);
+          setTimeout(function() {{ location.reload(true); }}, 600);
+        }} else {{
+          setStatus('已是最新 (' + latest + ') · ' + new Date().toLocaleTimeString('zh-CN', {{hour:'2-digit', minute:'2-digit'}}) + ' 检查', true);
+          if (btn) {{ btn.disabled = false; btn.textContent = '⟳ 刷新'; }}
+        }}
+      }})
+      .catch(function() {{
+        setStatus('检查失败，网络问题', false);
+        if (btn) {{ btn.disabled = false; btn.textContent = '⟳ 刷新'; }}
+      }});
+  }};
+
+  // 手机下拉刷新(页面顶部向下拉超过 70px 触发)
+  document.addEventListener('touchstart', function(e) {{
+    if (window.scrollY <= 0) {{
+      pulling = true; startY = e.touches[0].clientY;
+    }} else {{ pulling = false; }}
+  }}, {{passive: true}});
+  document.addEventListener('touchmove', function(e) {{
+    if (!pulling) return;
+    var dy = e.touches[0].clientY - startY;
+    var row = document.querySelector('.refresh-row');
+    if (row && dy > 0) {{
+      row.style.transform = 'translateY(' + Math.min(dy * 0.4, 40) + 'px)';
+    }}
+  }}, {{passive: true}});
+  document.addEventListener('touchend', function(e) {{
+    if (!pulling) return;
+    var dy = (e.changedTouches[0].clientY || 0) - startY;
+    var row = document.querySelector('.refresh-row');
+    if (row) row.style.transform = '';
+    if (dy > 70) {{ doRefresh(); }}
+    pulling = false;
+  }}, {{passive: true}});
+
+  // 页面加载完成后自动检查一次
+  window.addEventListener('load', function() {{ setTimeout(doRefresh, 800); }});
+}})();
+</script>"""
     (outp / "index.html").write_text(
         PAGE.replace("__STYLE__", STYLE).replace("__TITLE__", "每日经济简报").replace("__BODY__", body),
         encoding="utf-8",
