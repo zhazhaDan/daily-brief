@@ -286,6 +286,32 @@ def build_index(files: list[Path], outp: Path) -> None:
     }}
   }}
 
+  // 轻量新鲜度检查: fetch meta.json (字节级小,无解析成本)
+  function checkMeta(quiet) {{
+    fetch('meta.json?nocache=' + Date.now(), {{cache: 'no-store'}})
+      .then(function(r) {{ return r.json(); }})
+      .then(function(meta) {{
+        var cur = document.querySelector('.card .date b');
+        var curDate = cur ? (cur.textContent.match(/\\d+/g) || []) : [];
+        var curStr = curDate.length >= 3
+          ? curDate[0] + '-' + (curDate[1].length < 2 ? '0' + curDate[1] : curDate[1]) + '-' + (curDate[2].length < 2 ? '0' + curDate[2] : curDate[2])
+          : '';
+        if (meta.latest && curStr && meta.latest !== curStr) {{
+          setStatus('发现新版 (' + meta.latest + ')，自动加载…', true);
+          setTimeout(function() {{ location.reload(true); }}, 500);
+        }} else if (!quiet) {{
+          setStatus('已是最新 · ' + meta.built_at + ' 生成', true);
+        }}
+      }})
+      .catch(function() {{ /* 静默 */ }});
+  }}
+  // 页面切回前台时自动检查(用户从微信/别处切回浏览器标签)
+  document.addEventListener('visibilitychange', function() {{
+    if (document.visibilityState === 'visible') {{ checkMeta(true); }}
+  }});
+  // 每 5 分钟轮询一次(页面挂着不管也会发现新版)
+  setInterval(function() {{ checkMeta(true); }}, 300000);
+
   window.doRefresh = function() {{
     var btn = document.getElementById('btn-refresh');
     if (btn) {{ btn.disabled = true; btn.textContent = '⟳ 刷新中…'; }}
@@ -367,6 +393,17 @@ def main(archive_dir: str, out_dir: str) -> None:
             encoding="utf-8",
         )
     build_index(files, outp)
+
+    # meta.json: 轻量新鲜度标记(页面 JS fetch 它判断是否有新简报)
+    import datetime as dt
+    import json
+
+    meta = {
+        "latest": files[0].stem if files else "",
+        "total": len(files),
+        "built_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    (outp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     print(f"site built: {len(files)} briefs -> {outp}")
 
 
