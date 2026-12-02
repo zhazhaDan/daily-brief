@@ -95,4 +95,4 @@ defaults:
   fetch_timeout: 15
   max_items_per_source: 60
   # 新浪7x24 翻页深度(覆盖隔夜窗口16小时,每页50条约20分钟)
-  sina724_max_pages: 40
+  sina724_max_pages: 55
