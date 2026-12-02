@@ -77,7 +77,7 @@ class SourceCfg:
     max_items: int = 40
     enabled: bool = True
     type: str = ""  # 适配器类型: sina724 / eastmoney / 空(RSS)
-    max_pages: int = 40  # sina724 翻页深度
+    max_pages: int = 55  # sina724 翻页深度
 
 
 def load_sources(path: str | Path = SOURCES_FILE) -> list[SourceCfg]:
