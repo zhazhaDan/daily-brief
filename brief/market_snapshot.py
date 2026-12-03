@@ -35,11 +35,15 @@ def _get(session, url, tries: int = 3):
 
 
 def _fetch_indices_eastmoney(s) -> tuple[dict, float] | None:
-    """东财指数接口。"""
+    """东财指数接口。
+
+    成交额口径: 上证指数(沪全市场) + 深证综指(深全市场)。
+    注意: 深证成指(399001)只是成分股,统计全市场要用深证综指(399106)!
+    """
     r = _get(
         s,
         "https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2"
-        "&fields=f2,f3,f6,f12,f13,f14&secids=1.000001,0.399001,0.399006",
+        "&fields=f2,f3,f6,f12,f13,f14&secids=1.000001,0.399106,0.399006,0.399001",
     )
     diff = r.json()["data"]["diff"]
     idx = {}
@@ -47,14 +51,14 @@ def _fetch_indices_eastmoney(s) -> tuple[dict, float] | None:
     for q in diff:
         name = q["f14"]
         idx[name] = {"close": q["f2"], "chg": q["f3"]}
-        if q["f12"] in ("000001", "399001"):
+        if q["f12"] in ("000001", "399106"):
             total_amt += q.get("f6", 0)
     return idx, total_amt
 
 
 def _fetch_indices_tencent(s) -> tuple[dict, float] | None:
     """腾讯行情接口(东财限流时的备胎)。GBK 编码,~ 分隔。"""
-    r = _get(s, "https://qt.gtimg.cn/q=sh000001,sz399001,sz399006")
+    r = _get(s, "https://qt.gtimg.cn/q=sh000001,sz399001,sz399106,sz399006")
     text = r.content.decode("gbk", "ignore")
     idx = {}
     total_amt = 0.0
@@ -73,7 +77,7 @@ def _fetch_indices_tencent(s) -> tuple[dict, float] | None:
         chg = float(fields[32]) if len(fields) > 32 and fields[32] else 0.0
         amount = float(fields[37]) * 1e4 if len(fields) > 37 and fields[37] else 0.0  # 万元→元
         idx[name] = {"close": close, "chg": chg}
-        if m.group(1) in ("000001", "399001"):
+        if m.group(1) in ("000001", "399106"):
             total_amt += amount
     return idx, total_amt
 
@@ -133,6 +137,7 @@ def render_markdown(snap: dict | None) -> str:
     idx = snap.get("indices", {})
     parts = []
     for name in ("上证指数", "深证成指", "创业板指"):
+        # 深证成指点位展示,成交额口径是深证综指(全市场)
         d = idx.get(name)
         if not d:
             continue
