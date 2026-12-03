@@ -17,6 +17,7 @@ import logging
 import re
 from datetime import datetime
 
+from brief.fetch import clean_html
 from brief.timeutil import SHANGHAI_TZ
 
 log = logging.getLogger("brief.schedule")
@@ -213,8 +214,12 @@ def _already_started(news_items: list[dict], title: str) -> bool:
     """检查事件是否昨天已开始(有"抵达/已接受/已开始"的过去式报道)。
     例: 黄仁勋闭门问询在昨日快讯里已有"抵达国会接受闭门质询"——不进今日预告。
     """
+    # 自身已是过去式(标题含"已/再次前往/走进"等) → 已开始
+    self_past = ["已抵达", "已接受", "已开始", "再次前往", "走进", "已举行", "已作证"]
+    if any(k in title for k in self_past):
+        return True
     key_chars = set(title[:10])
-    past_kw = ["已抵达", "已接受", "已开始", "已举行", "已召开", "走进", "接受闭门质询", "已作证", "已闭门"]
+    past_kw = ["已抵达", "已接受", "已开始", "已举行", "已召开", "走进", "接受闭门质询", "已作证", "已闭门", "已出席"]
     for it in news_items:
         it_title = it["title"]
         # 主题相关(前10字重叠≥3)且是过去式报道
@@ -225,12 +230,25 @@ def _already_started(news_items: list[dict], title: str) -> bool:
 
 
 def build_schedule(news_items: list[dict], today) -> list[dict]:
-    """主入口：新浪财经提醒快讯(结构化) + 新闻法兜底。"""
+    """主入口：新浪财经提醒快讯(结构化) + 新闻法兜底。
+
+    提醒快讯每工作日 06:31 前后发布。若 cron 提前跑(05:xx)会错过,
+    此时直接补抓一次(最多等 3 分钟),不再依赖主抓取流程。
+    """
     cutoff = datetime(today.year, today.month, today.day, 8, 30, tzinfo=SHANGHAI_TZ)
 
     # 来源1: 新浪「重要财经信息提醒」快讯
     from_reminder = _parse_sina_reminder(news_items, today, cutoff)
-    # "时间待定"事件: 若昨日已开始(有过去式报道)则不进今日预告
+
+    # 修复: 提前跑(如 05:59)时提醒快讯(06:31)还没发——补抓+等待
+    if not from_reminder:
+        fetched = _fetch_today_reminder(today, cutoff, wait_seconds=180)
+        if fetched:
+            news_items = news_items + fetched
+            from_reminder = _parse_sina_reminder(fetched, today, cutoff)
+            log.info("补抓提醒快讯成功: %d 个事件", len(from_reminder))
+
+    # "时间待定"事件: 若已开始(昨日或今日的过去式报道)则不进今日预告
     from_reminder = [
         s for s in from_reminder
         if s.get("time") or not _already_started(news_items, s["title"])
@@ -238,19 +256,43 @@ def build_schedule(news_items: list[dict], today) -> list[dict]:
 
     # 来源2: 新闻法兜底(结构化快讯没有的国内预告)
     from_news = build_schedule_from_news(news_items, today, cutoff)
+    # 新闻法来源同样过滤"已发生"报道(如"今日再次前往国会山")
+    from_news = [
+        s for s in from_news
+        if s.get("time") or not _already_started(news_items, s["title"])
+    ]
 
     # 只保留会议类(讲话/发布会/论坛等),过滤纯数据发布
     all_events = from_reminder + from_news
     meetings = [s for s in all_events if _is_meeting(s["title"])]
 
-    # 去重(标题前缀)
+    # 去重(标题前缀 + 主题实体词)
+    # 强实体词(人名/机构): 3字以上专名,出现即视为同主题
+    STRONG_ENTITY = re.compile(r"[\u4e00-\u9fa5]{3}[\u4e00-\u9fa5]{0,1}(?=将|于|出席|发表|将|主持|在)")
     seen = set()
+    seen_entities = []  # 每条的强实体集合
+    seen_words = []  # 每条的普通词集合
     merged = []
     for s in meetings:
         key = s["title"][:16]
         if key in seen:
             continue
+        title = s["title"]
+        # 强实体: 抽3-4字专名(黄仁勋/拉加德/李强等)
+        entities = set(re.findall(r"[\u4e00-\u9fa5]{3}", title))
+        # 普通词
+        words = set(re.findall(r"[\u4e00-\u9fa5]{2,3}", title))
+        dup = False
+        for pe, pw in zip(seen_entities, seen_words):
+            # 强实体交集≥1 且普通词交集≥1 → 同一事件的不同报道
+            if entities & pe and len(words & pw) >= 2:
+                dup = True
+                break
+        if dup:
+            continue
         seen.add(key)
+        seen_entities.append(entities)
+        seen_words.append(words)
         merged.append(s)
     merged.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
     return merged[:15]
@@ -288,6 +330,64 @@ _MAJOR_FOREIGN_KW = ["议息", "利率决议", "非农", "FOMC", "美联储", "�
 
 def _is_major_foreign(title: str) -> bool:
     return any(kw in title for kw in _MAJOR_FOREIGN_KW)
+
+
+def _fetch_today_reminder(today, cutoff, wait_seconds: int = 180) -> list[dict]:
+    """补抓今天的「重要财经信息提醒」快讯。
+
+    cron 提前跑(如 05:59)时,提醒快讯(06:31)还没发布。此函数轮询补抓:
+    每 60 秒抓一次新浪 7x24 首页,直到出现今天的提醒快讯或超时。
+    返回 [条目] 或 []。
+    """
+    import time as _time
+
+    import requests as _requests
+
+    deadline = _time.time() + wait_seconds
+    UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+    while _time.time() < deadline:
+        # 翻前 8 页找(提醒快讯可能在 06:31,若现在 11 点它在第 5 页)
+        for page in range(1, 9):
+            try:
+                r = _requests.get(
+                    f"https://zhibo.sina.com.cn/api/zhibo/feed?page={page}&page_size=50&zhibo_id=152&tag_id=0",
+                    timeout=12, headers=UA,
+                )
+                items = r.json()["result"]["data"]["feed"]["list"]
+                for it in items:
+                    if "财经信息提醒" not in it.get("rich_text", "") and "重要财经信息" not in it.get("rich_text", ""):
+                        continue
+                    t = _sina_dt(it.get("create_time", ""))
+                    if t is None or t.date() != today:
+                        continue
+                    txt = clean_html(it.get("rich_text", ""), 800)
+                    return [
+                        {
+                            "title": txt[:80],
+                            "link": f"https://finance.sina.com.cn/7x24/?id={it.get('id', '')}",
+                            "published": t,
+                            "summary_raw": txt,
+                            "source": "新浪财经7x24",
+                            "authority": 0.6,
+                            "hint_categories": [],
+                        }
+                    ]
+            except Exception as e:
+                log.warning("补抓提醒快讯第%d页失败: %s", page, e)
+                break
+        if _time.time() >= deadline:
+            break
+        # 还没发布(06:31 之前) → 等 60 秒再试
+        log.info("提醒快讯尚未发布,60秒后重试补抓")
+        _time.sleep(60)
+    return []
+
+
+def _sina_dt(s: str):
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=SHANGHAI_TZ)
+    except (ValueError, TypeError):
+        return None
 
 
 def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
