@@ -9,7 +9,7 @@ CATEGORY_ORDER = ["宏观数据", "货币与政策", "市场与行情", "行业�
 
 
 
-def render_markdown(brief_date, window_start, window_end, news: list[dict], schedule: list[dict]) -> str:
+def render_markdown(brief_date, window_start, window_end, news: list[dict], schedule: list[dict], snapshot_md: str = "") -> str:
     """生成 Markdown 正文。news 已按重要度截断。"""
     lines = []
     d = brief_date.strftime("%Y年%m月%d日")
@@ -19,6 +19,14 @@ def render_markdown(brief_date, window_start, window_end, news: list[dict], sche
         f"> 统计窗口：{fmt_sh(window_start)} ～ {fmt_sh(window_end)}（北京时间，左闭右开）"
     )
     lines.append("")
+    if snapshot_md:
+        lines.append(snapshot_md)
+        lines.append("")
+    # 今日主线(板块聚类)
+    themes = cluster_themes(news)
+    themes_md = render_themes_md(themes)
+    if themes_md:
+        lines.append(themes_md)
 
     # ---------- 隔夜新闻 ----------
     lines.append("## 一、隔夜新闻")
@@ -126,3 +134,45 @@ def render_html(md: str, items_html: str = "") -> str:
             out.append(f"<p>{h.escape(b)}</p>")
     out.append("</body></html>")
     return "\n".join(out)
+
+
+# ---------- 板块聚类 ----------
+# 主题词 -> 显示名(按股民习惯)
+_THEME_MAP = {
+    "AI": ["AI", "人工智能", "大模型", "算力", "ChatGPT", "英伟达", "NVIDIA", "黄仁勋", "OpenAI", "Anthropic", "Claude", "GPU", "芯片", "半导体", "台积电", "光模块", "CPO"],
+    "半导体": ["芯片", "半导体", "台积电", "中芯", "光刻", "晶圆", "存储"],
+    "新能源车": ["新能源车", "电动汽车", "比亚迪", "特斯拉", "锂电池", "宁德时代", "充电桩", "固态电池"],
+    "地产": ["房地产", "楼市", "住房", "住建", "房价", "房贷", "万科", "城中村"],
+    "金融/券商": ["券商", "银行", "保险", "证监会", " IPO", "公募", "两融", "北向"],
+    "医药": ["医药", "创新药", "疫苗", "医保", "CXO", "集采"],
+    "消费": ["消费", "白酒", "食品", "零售", "免税", "餐饮"],
+    "央行/货币": ["央行", "降准", "降息", "加息", "LPR", "货币政策", "逆回购", "美联储", "欧央行", "日本央行"],
+    "宏观数据": ["GDP", "CPI", "PPI", "PMI", "非农", "社融", "失业率", "进出口"],
+    "政策": ["国常会", "政治局", "发改委", "财政部", "一揽子", "增量政策", "稳增长"],
+}
+
+
+def cluster_themes(news: list[dict]) -> list[dict]:
+    """按主题词聚类新闻,返回 [{name, count, titles}...] 按条数降序。"""
+    results = []
+    for theme, kws in _THEME_MAP.items():
+        hits = []
+        for it in news:
+            text = it["title"] + " " + it.get("summary", "")
+            if any(k in text for k in kws):
+                hits.append(it)
+        if len(hits) >= 2:
+            results.append({"name": theme, "count": len(hits), "titles": [h["title"] for h in hits[:3]]})
+    results.sort(key=lambda x: -x["count"])
+    return results[:5]
+
+
+def render_themes_md(themes: list[dict]) -> str:
+    """渲染今日主线板块(给正文头部)。"""
+    if not themes:
+        return ""
+    parts = []
+    for t in themes:
+        parts.append(f"**{t['name']}**({t['count']}条)")
+    lines = ["> 今日主线:" + " · ".join(parts), ""]
+    return "\n".join(lines)
