@@ -108,19 +108,24 @@ def fetch_snapshot() -> dict | None:
     out["total_amount"] = total_amt
 
     # 2) 两融余额(独立失败不影响指数)
+    # 注意字段口径: RZRQYE=两融余额(元,全市场); NEW 不是总余额(是某分项,曾误用)
     try:
         r2 = _get(
             s,
             "https://datacenter-web.eastmoney.com/api/data/v1/get"
-            "?reportName=RPTA_RZRQ_LSHJ&columns=ALL&pageSize=1&pageNumber=1"
+            "?reportName=RPTA_RZRQ_LSHJ&columns=ALL&pageSize=2&pageNumber=1"
             "&sortColumns=dim_date&sortTypes=-1",
         )
         rows = (r2.json().get("result") or {}).get("data") or []
-        if rows:
+        if rows and len(rows) >= 2:
+            cur, prev = rows[0], rows[1]
+            ye = cur.get("RZRQYE") or 0          # 元
+            ye_prev = prev.get("RZRQYE") or 0
+            chg = (ye - ye_prev) / ye_prev * 100 if ye_prev else None
             out["rzrq"] = {
-                "date": rows[0].get("DIM_DATE", "")[:10],
-                "balance": rows[0].get("NEW"),      # 亿
-                "chg_pct": rows[0].get("ZDF"),      # %
+                "date": cur.get("DIM_DATE", "")[:10],
+                "balance": ye / 1e12,            # 万亿
+                "chg_pct": chg,                  # %
             }
     except Exception as e:
         log.warning("两融抓取失败: %s", e)
@@ -151,7 +156,7 @@ def render_markdown(snap: dict | None) -> str:
     rz = snap.get("rzrq")
     if rz and rz.get("balance"):
         lines.append(
-            f"　两融余额 **{rz['balance']:.0f} 亿**({rz['chg_pct']:+.2f}%, {rz['date']})"
+            f"　两融余额 **{rz['balance']:.2f} 万亿**({rz['chg_pct']:+.2f}%, {rz['date']})"
         )
     lines.append("")
     return "\n".join(lines)
