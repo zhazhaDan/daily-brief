@@ -266,33 +266,41 @@ def build_schedule(news_items: list[dict], today) -> list[dict]:
     all_events = from_reminder + from_news
     meetings = [s for s in all_events if _is_meeting(s["title"])]
 
-    # 去重(标题前缀 + 主题实体词)
-    # 强实体词(人名/机构): 3字以上专名,出现即视为同主题
-    STRONG_ENTITY = re.compile(r"[\u4e00-\u9fa5]{3}[\u4e00-\u9fa5]{0,1}(?=将|于|出席|发表|将|主持|在)")
+    # 去重(标题前缀 + 人名/机构实体)
+    # 数据噪声词(出现于PMI/终值等表述,不是实体)
+    NOISE = {"月服务", "服务业", "综合", "终值", "指数", "非制造", "制造业", "耐用", "订单",
+             "工厂", "美国参", "议院", "银行委", "员会", "欧洲央", "管委", "行长", "总统",
+             "国务卿", "部长", "大臣", "副首相", "商务", "外贸", "外汇", "12月", "11月", "10月"}
     seen = set()
-    seen_entities = []  # 每条的强实体集合
-    seen_words = []  # 每条的普通词集合
+    seen_entities = []
     merged = []
     for s in meetings:
         key = s["title"][:16]
         if key in seen:
             continue
         title = s["title"]
-        # 强实体: 抽3-4字专名(黄仁勋/拉加德/李强等)
-        entities = set(re.findall(r"[\u4e00-\u9fa5]{3}", title))
-        # 普通词
-        words = set(re.findall(r"[\u4e00-\u9fa5]{2,3}", title))
+        # 实体 = 3字中文词,排除噪声词
+        entities = set(re.findall(r"[\u4e00-\u9fa5]{3}", title)) - NOISE
+        # 人名/专名白名单权重: 特定人物词直接判定
+        PERSONS = {"黄仁勋", "拉加德", "李强", "习近平", "鲍威尔", "植田和男", "贝泰尔",
+                   "Kocher", "Mann", "Stournaris", "Lane", "Moulin", "Vujcic", "马斯克"}
         dup = False
-        for pe, pw in zip(seen_entities, seen_words):
-            # 强实体交集≥1 且普通词交集≥1 → 同一事件的不同报道
-            if entities & pe and len(words & pw) >= 2:
+        for pe in seen_entities:
+            common = entities & pe
+            # 实体重叠≥2(两个人名/专名同时相同)才判同事件;单个人名不同上下文不合并
+            if len(common) >= 2:
                 dup = True
                 break
+            # 人名单独命中且无时间 → 可能同事件,但时间不同则保留
+            if len(common) == 1:
+                person_hit = common & PERSONS
+                if person_hit and not s.get("time"):
+                    dup = True
+                    break
         if dup:
             continue
         seen.add(key)
         seen_entities.append(entities)
-        seen_words.append(words)
         merged.append(s)
     merged.sort(key=lambda x: (x["time"] is None, x["time"] or datetime.max.replace(tzinfo=SHANGHAI_TZ)))
     return merged[:15]
@@ -305,6 +313,7 @@ _MEETING_KW = [
     "致辞", "座谈", "研讨会", "开幕", "开市", "直播",
     "召开", "主持", "例会", "全会", "常委会", "国常会",
     "对话会", "圆桌", "路演", "业绩会", "问询", "作证", "答记者问",
+    "对话", "谈论", "交谈", "发表讲话", "会见", "会晤", "质询", "表态", "发言",
 ]
 
 # 纯数据发布(有结果时间无"会议开始"概念,排除)
