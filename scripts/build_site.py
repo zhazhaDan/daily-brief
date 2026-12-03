@@ -68,6 +68,10 @@ a:hover{text-decoration:underline}
 .news .s{margin-top:8px;font-size:14px;color:#333}
 .news .links{margin-top:10px;font-size:13px}
 .star{color:#e8a33d;letter-spacing:1px}
+.snap{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 18px;margin-bottom:8px;font-size:14.5px;line-height:1.9}
+.snap b{color:var(--text)}
+.themes{background:linear-gradient(135deg,#fff8f0,#fdf2f0);border:1px solid #f3d9c8;border-radius:12px;padding:10px 16px;margin:0 0 14px;font-size:13.5px;color:#8a4b2a}
+.themes b{color:#c0392b}
 .sched{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:10px;display:flex;gap:14px;align-items:baseline}
 .sched .tm{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent);min-width:48px;font-size:15px}
 .sched .tx{font-size:14px;flex:1}
@@ -121,6 +125,7 @@ def md_to_html(md: str) -> str:
     lines = md.splitlines()
     i = 0
     in_sched = False
+    in_snapshot = False
     while i < len(lines):
         s = lines[i].rstrip()
         i += 1
@@ -133,6 +138,9 @@ def md_to_html(md: str) -> str:
             title = s[2:].replace("每日经济简报 · ", "")
             out.append(f'<div class="head"><h2>☕ {inline(title)}</h2>')
             continue
+        if s.startswith("> 今日主线"):
+            out.append(f'<div class="themes">{inline(s[2:])}</div>')
+            continue
         if s.startswith("> "):
             out.append(f'<p class="win">🕒 {inline(s[2:])}</p></div>')
             continue
@@ -140,6 +148,7 @@ def md_to_html(md: str) -> str:
             flush_news()
             name = s[3:]
             in_sched = "日程" in name
+            in_snapshot = "盘面速览" in name
             out.append(f'<div class="sec">{inline(name)}</div>')
             continue
         if s.startswith("### "):
@@ -171,6 +180,18 @@ def md_to_html(md: str) -> str:
                 # 新闻标题行: 开一条新闻卡片
                 flush_news()
                 buf_news = {"title": content.strip().strip("*"), "cat": current_cat, "lines": []}
+            continue
+        # 盘面速览数据行 → 快照卡片
+        if in_snapshot and s.strip() and not s.startswith(">"):
+            import re as _re2
+
+            txt = inline(s.strip())
+            # 红绿着色: (-x.xx%) 红, (+x.xx%) 绿
+            txt = _re2.sub(r"\(([-+])([\d.]+)%\)", lambda m: f'<span style="color:{"#c0392b" if m.group(1)=="+" else "#2e7d32"};font-weight:700">({m.group(1)}{m.group(2)}%)</span>', txt)
+            out.append(f'<div class="snap">{txt}</div>')
+            continue
+        if s.startswith("> 今日主线"):
+            out.append(f'<div class="themes">{inline(s[2:])}</div>')
             continue
         # 新闻卡片内的附属行
         if buf_news is not None:
