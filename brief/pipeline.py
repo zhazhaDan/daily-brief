@@ -104,8 +104,12 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     top = _select_balanced(merged, settings.max_news)
     log.info("去重 %d -> %d, 截断后 %d 条", len(econ_items), len(merged), len(top))
 
-    # 8) 渲染
-    md = render.render_markdown(as_of, window_start, window_end, top, schedule_items)
+    # 8) 渲染(含盘面速览)
+    from brief.market_snapshot import fetch_snapshot, render_markdown as render_snap
+
+    snap = fetch_snapshot()
+    snap_md = render_snap(snap)
+    md = render.render_markdown(as_of, window_start, window_end, top, schedule_items, snapshot_md=snap_md)
     plain = render.render_plain(md)
     html = render.render_html(md)
     subject = f"每日经济简报 {date_str}"
