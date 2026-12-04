@@ -125,6 +125,7 @@ class Settings:
     state_dir: Path
     window: Window
     max_news: int = 50
+    as_of: object = None  # 模拟运行时刻(--as-of);None=当前时间
 
     sources: list = field(default_factory=list)
 
@@ -196,11 +197,11 @@ def load_settings(argv: list[str] | None = None) -> Settings:
         window=w,
         sources=load_sources(),
         max_news=_env_int("MAX_NEWS", 50),
+        as_of=as_of,
     )
 
 
-# --as-of 等信息挂在 settings 上方便下游读取
-setattr(Settings, "as_of", None)
+# --as-of 已直接挂到 Settings.as_of 字段
 
 
 def settings_with_as_of(s: Settings, as_of) -> Settings:
