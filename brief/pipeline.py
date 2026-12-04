@@ -55,6 +55,15 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
         log.info("今日(%s)已推送过，幂等跳过", date_str)
         return {"skipped": True, "date": date_str, "reason": "already_sent"}
 
+    # 时间门禁：小时级 cron 会整天触发，只在当天推送时刻(默认08:35)后才真正生成
+    import os as _os
+
+    gate_h = int(_os.environ.get("BRIEF_AFTER_HOUR", "8"))
+    gate_m = int(_os.environ.get("BRIEF_AFTER_MINUTE", "35"))
+    if not dry_run and (as_of.hour, as_of.minute) < (gate_h, gate_m) and _os.environ.get("BRIEF_FORCE", "") != "1":
+        log.info("时间门禁: %02d:%02d 早于 %02d:%02d,跳过等待推送时刻", as_of.hour, as_of.minute, gate_h, gate_m)
+        return {"skipped": True, "date": date_str, "reason": "before_gate_time"}
+
     # 1) 抓取
     all_items = fetch_all(settings)
 
