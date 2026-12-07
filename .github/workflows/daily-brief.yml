@@ -124,5 +124,7 @@ jobs:
             echo "无变更（幂等跳过或已提交）"
           else
             git commit -m "brief: $(date -u +%F) run"
-            git push
+            # rebase 远端(可能与 workflow 文件更新等 commit 冲突)后再推
+            git pull --rebase --autostash origin main || true
+            git push origin main || (git pull --rebase origin main && git push origin main)
           fi
