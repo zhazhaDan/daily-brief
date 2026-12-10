@@ -49,11 +49,11 @@ ENV_STATE_DIR = "STATE_DIR"  # 幂等状态目录；默认 data/
 
 @dataclass
 class Window:
-    """统计窗口：昨天 15:00 → 今天 08:30（Asia/Shanghai，左闭右开）。"""
+    """统计窗口：昨天 15:00 → 今天 05:00（Asia/Shanghai，左闭右开）。"""
 
     start_hour: int = 15  # 昨天
     start_minute: int = 0
-    end_hour: int = 8  # 今天
+    end_hour: int = 4  # 今天
     end_minute: int = 30
 
     def range_for(self, d_sh: Any) -> tuple:
