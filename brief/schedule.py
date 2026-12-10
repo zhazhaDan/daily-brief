@@ -9,7 +9,7 @@
 
 约束：
 - 只收录「今天（上海时区）」的事件
-- 预告必须在 08:30 前已公开发布
+- 预告必须在 04:30 前已公开发布
 """
 from __future__ import annotations
 
@@ -235,18 +235,13 @@ def build_schedule(news_items: list[dict], today) -> list[dict]:
     提醒快讯每工作日 06:31 前后发布。若 cron 提前跑(05:xx)会错过,
     此时直接补抓一次(最多等 3 分钟),不再依赖主抓取流程。
     """
-    cutoff = datetime(today.year, today.month, today.day, 8, 30, tzinfo=SHANGHAI_TZ)
+    cutoff = datetime(today.year, today.month, today.day, 4, 30, tzinfo=SHANGHAI_TZ)
 
     # 来源1: 新浪「重要财经信息提醒」快讯
     from_reminder = _parse_sina_reminder(news_items, today, cutoff)
 
-    # 修复: 提前跑(如 05:59)时提醒快讯(06:31)还没发——补抓+等待
-    if not from_reminder:
-        fetched = _fetch_today_reminder(today, cutoff, wait_seconds=180)
-        if fetched:
-            news_items = news_items + fetched
-            from_reminder = _parse_sina_reminder(fetched, today, cutoff)
-            log.info("补抓提醒快讯成功: %d 个事件", len(from_reminder))
+    # 05:05 档: 今日提醒快讯(06:31)尚未发布,不适用。
+    # 日程预告改由夜间新闻的"今日将/将于X日"类报道提供(下方新闻法)。
 
     # "时间待定"事件: 若已开始(昨日或今日的过去式报道)则不进今日预告
     from_reminder = [
@@ -341,56 +336,6 @@ def _is_major_foreign(title: str) -> bool:
     return any(kw in title for kw in _MAJOR_FOREIGN_KW)
 
 
-def _fetch_today_reminder(today, cutoff, wait_seconds: int = 180) -> list[dict]:
-    """补抓今天的「重要财经信息提醒」快讯。
-
-    cron 提前跑(如 05:59)时,提醒快讯(06:31)还没发布。此函数轮询补抓:
-    每 60 秒抓一次新浪 7x24 首页,直到出现今天的提醒快讯或超时。
-    返回 [条目] 或 []。
-    """
-    import time as _time
-
-    import requests as _requests
-
-    deadline = _time.time() + wait_seconds
-    UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
-    while _time.time() < deadline:
-        # 翻前 8 页找(提醒快讯可能在 06:31,若现在 11 点它在第 5 页)
-        for page in range(1, 9):
-            try:
-                r = _requests.get(
-                    f"https://zhibo.sina.com.cn/api/zhibo/feed?page={page}&page_size=50&zhibo_id=152&tag_id=0",
-                    timeout=12, headers=UA,
-                )
-                items = r.json()["result"]["data"]["feed"]["list"]
-                for it in items:
-                    if "财经信息提醒" not in it.get("rich_text", "") and "重要财经信息" not in it.get("rich_text", ""):
-                        continue
-                    t = _sina_dt(it.get("create_time", ""))
-                    if t is None or t.date() != today:
-                        continue
-                    txt = clean_html(it.get("rich_text", ""), 800)
-                    return [
-                        {
-                            "title": txt[:80],
-                            "link": f"https://finance.sina.com.cn/7x24/?id={it.get('id', '')}",
-                            "published": t,
-                            "summary_raw": txt,
-                            "source": "新浪财经7x24",
-                            "authority": 0.6,
-                            "hint_categories": [],
-                        }
-                    ]
-            except Exception as e:
-                log.warning("补抓提醒快讯第%d页失败: %s", page, e)
-                break
-        if _time.time() >= deadline:
-            break
-        # 还没发布(06:31 之前) → 等 60 秒再试
-        log.info("提醒快讯尚未发布,60秒后重试补抓")
-        _time.sleep(60)
-    return []
-
 
 def _sina_dt(s: str):
     try:
@@ -403,7 +348,7 @@ def _parse_sina_reminder(items: list[dict], today, cutoff) -> list[dict]:
     """解析新浪7x24 的「重要财经信息提醒」快讯。
 
     格式: 【周一重要财经信息提醒（以下均为北京时间）】 ① 07:50 日本...； ② ...
-    该快讯每工作日 06:35 前后发布 → 天然满足「08:30 前已公开」约束。
+    该快讯每工作日 06:35 前后发布(5点触发时尚未发布,靠新闻法兜底)。
     返回国内事件(带具体时间)；海外事件作为参考也保留(标注海外)。
     """
     out = []
