@@ -55,11 +55,11 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
         log.info("今日(%s)已推送过，幂等跳过", date_str)
         return {"skipped": True, "date": date_str, "reason": "already_sent"}
 
-    # 时间门禁：小时级 cron 会整天触发，只在当天推送时刻(默认08:35)后才真正生成
+    # 时间门禁：小时级 cron 会整天触发，只在当天推送时刻(默认05:00)后才真正生成
     import os as _os
 
-    gate_h = int(_os.environ.get("BRIEF_AFTER_HOUR", "8"))
-    gate_m = int(_os.environ.get("BRIEF_AFTER_MINUTE", "35"))
+    gate_h = int(_os.environ.get("BRIEF_AFTER_HOUR", "5"))
+    gate_m = int(_os.environ.get("BRIEF_AFTER_MINUTE", "0"))
     if not dry_run and (as_of.hour, as_of.minute) < (gate_h, gate_m) and _os.environ.get("BRIEF_FORCE", "") != "1":
         log.info("时间门禁: %02d:%02d 早于 %02d:%02d,跳过等待推送时刻", as_of.hour, as_of.minute, gate_h, gate_m)
         return {"skipped": True, "date": date_str, "reason": "before_gate_time"}
@@ -153,7 +153,7 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
 
 
 def _select_balanced(items: list[dict], total: int) -> list[dict]:
-    """分 3 个时段均衡选取,保证 15:00~08:30 全窗口覆盖。
+    """分 3 个时段均衡选取,保证 15:00~04:30 全窗口覆盖。
 
     时段: 早段(15-20点) / 中段(20-02点) / 晚段(02-08:30)
     各时段按(重要度,长文,时间)排序后轮流取,不足的时段由剩余补齐。
