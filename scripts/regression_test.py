@@ -18,11 +18,18 @@ def check(name, cond):
 w = Window()
 start, end = w.range_for(dt.datetime(2026, 12, 2, 9, 0, tzinfo=SHANGHAI_TZ))
 check("窗口左端=昨日15:00", start == dt.datetime(2026, 12, 1, 15, 0, tzinfo=SHANGHAI_TZ))
-check("窗口右端=今日04:30", end == dt.datetime(2026, 12, 2, 4, 30, tzinfo=SHANGHAI_TZ))
+check("窗口右端=动态上限08:30(9点触发)", end == dt.datetime(2026, 12, 2, 8, 30, tzinfo=SHANGHAI_TZ))
 check("14:59排除", not in_window(parse_datetime("2026-12-01 14:59:00", "shanghai"), start, end))
 check("15:00保留", in_window(parse_datetime("2026-12-01 15:00:00", "shanghai"), start, end))
-check("04:29保留", in_window(parse_datetime("2026-12-02 04:29:00", "shanghai"), start, end))
-check("05:00排除", not in_window(parse_datetime("2026-12-02 05:00:00", "shanghai"), start, end))
+check("08:29保留", in_window(parse_datetime("2026-12-02 08:29:00", "shanghai"), start, end))
+
+# 滚动补全: 不同触发时刻的动态终点
+start5, end5 = w.range_for(dt.datetime(2026, 12, 2, 5, 0, tzinfo=SHANGHAI_TZ))
+check("5点触发→终点04:30", end5 == dt.datetime(2026, 12, 2, 4, 30, tzinfo=SHANGHAI_TZ))
+start6, end6 = w.range_for(dt.datetime(2026, 12, 2, 6, 0, tzinfo=SHANGHAI_TZ))
+check("6点触发→终点05:30", end6 == dt.datetime(2026, 12, 2, 5, 30, tzinfo=SHANGHAI_TZ))
+start83, end83 = w.range_for(dt.datetime(2026, 12, 2, 8, 30, tzinfo=SHANGHAI_TZ))
+check("8:30触发→终点08:00", end83 == dt.datetime(2026, 12, 2, 8, 0, tzinfo=SHANGHAI_TZ))
 check("UTC换算", not in_window(parse_datetime("2026-12-01T06:59:00Z", "utc"), start, end))
 
 today = dt.date(2026, 12, 2)
