@@ -53,16 +53,27 @@ class Window:
 
     start_hour: int = 15  # 昨天
     start_minute: int = 0
-    end_hour: int = 4  # 今天
+    end_hour: int = 8  # 今天(上限08:30)
     end_minute: int = 30
+    dynamic: bool = True  # 滚动补全模式: 终点=触发时刻-30min,下限04:30
 
     def range_for(self, d_sh: Any) -> tuple:
-        """d_sh: 上海时区「今天」任意时刻。返回 (start, end) 上海时区 aware datetimes。"""
+        """d_sh: 上海时区「今天」任意时刻。返回 (start, end) 上海时区 aware datetimes。
+
+        动态模式(5点/6点/8点半滚动补全): 终点 = 触发时刻-30分钟,下限04:30上限08:30。
+        """
         import datetime as dt
 
         d = d_sh.date()
         start = dt.datetime(d.year, d.month, d.day, self.start_hour, self.start_minute, tzinfo=SHANGHAI_TZ) - dt.timedelta(days=1)
-        end = dt.datetime(d.year, d.month, d.day, self.end_hour, self.end_minute, tzinfo=SHANGHAI_TZ)
+        if getattr(self, "dynamic", False):
+            # 动态终点: 触发时刻 - 30分钟(给数据留余量),夹在 [04:30, 08:30]
+            cand = d_sh - dt.timedelta(minutes=30)
+            floor = dt.datetime(d.year, d.month, d.day, 4, 30, tzinfo=SHANGHAI_TZ)
+            cap = dt.datetime(d.year, d.month, d.day, self.end_hour, self.end_minute, tzinfo=SHANGHAI_TZ)
+            end = max(floor, min(cand, cap))
+        else:
+            end = dt.datetime(d.year, d.month, d.day, self.end_hour, self.end_minute, tzinfo=SHANGHAI_TZ)
         return start, end
 
 
