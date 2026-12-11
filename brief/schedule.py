@@ -229,19 +229,31 @@ def _already_started(news_items: list[dict], title: str) -> bool:
     return False
 
 
-def build_schedule(news_items: list[dict], today) -> list[dict]:
+def build_schedule(news_items: list[dict], today, window_end=None) -> list[dict]:
     """主入口：新浪财经提醒快讯(结构化) + 新闻法兜底。
 
-    提醒快讯每工作日 06:31 前后发布。若 cron 提前跑(05:xx)会错过,
-    此时直接补抓一次(最多等 3 分钟),不再依赖主抓取流程。
+    滚动补全模式: cutoff = 窗口终点(动态)。
+    5点版(终点04:30)时提醒快讯(06:31)未发布→新闻法兜底;
+    8:30版(终点08:00)时提醒快讯已发布→补抓,日程完整。
     """
-    cutoff = datetime(today.year, today.month, today.day, 4, 30, tzinfo=SHANGHAI_TZ)
+    if window_end is not None:
+        cutoff = window_end
+    else:
+        cutoff = datetime(today.year, today.month, today.day, 8, 30, tzinfo=SHANGHAI_TZ)
 
     # 来源1: 新浪「重要财经信息提醒」快讯
     from_reminder = _parse_sina_reminder(news_items, today, cutoff)
 
-    # 05:05 档: 今日提醒快讯(06:31)尚未发布,不适用。
-    # 日程预告改由夜间新闻的"今日将/将于X日"类报道提供(下方新闻法)。
+    # 补抓: 5点版跑时提醒快讯(06:31)未发布;6点/8:30版跑时已发布,直接补抓
+    # 判定用窗口终点(模拟时刻感知)而非真实时钟: 终点>06:31 说明跑在快讯发布后
+    if not from_reminder:
+        cutoff_hm = (cutoff.hour, cutoff.minute)
+        wait = 120 if cutoff_hm >= (6, 31) else 0
+        fetched = _fetch_today_reminder(today, cutoff, wait_seconds=wait)
+        if fetched:
+            news_items = news_items + fetched
+            from_reminder = _parse_sina_reminder(fetched, today, cutoff)
+            log.info("补抓提醒快讯成功: %d 个事件", len(from_reminder))
 
     # "时间待定"事件: 若已开始(昨日或今日的过去式报道)则不进今日预告
     from_reminder = [
@@ -335,6 +347,60 @@ _MAJOR_FOREIGN_KW = ["议息", "利率决议", "非农", "FOMC", "美联储", "�
 def _is_major_foreign(title: str) -> bool:
     return any(kw in title for kw in _MAJOR_FOREIGN_KW)
 
+
+
+def _fetch_today_reminder(today, cutoff, wait_seconds: int = 0) -> list[dict]:
+    """补抓今天的「重要财经信息提醒」快讯。
+
+    滚动模式: 6点/8:30 版跑时快讯(06:31)已发布,翻前 8 页找到即返回。
+    5点版(wait=0)时快讯未发布,直接返回空(日程靠新闻法)。
+    """
+    import time as _time
+
+    import requests as _requests
+
+    deadline = _time.time() + max(wait_seconds, 0)
+    UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+    while True:
+        for page in range(1, 9):
+            try:
+                r = _requests.get(
+                    f"https://zhibo.sina.com.cn/api/zhibo/feed?page={page}&page_size=50&zhibo_id=152&tag_id=0",
+                    timeout=12, headers=UA,
+                )
+                items = r.json()["result"]["data"]["feed"]["list"]
+                for it in items:
+                    if "财经信息提醒" not in it.get("rich_text", "") and "重要财经信息" not in it.get("rich_text", ""):
+                        continue
+                    t = _sina_dt(it.get("create_time", ""))
+                    if t is None or t.date() != today:
+                        continue
+                    txt = _fetch_clean(it.get("rich_text", ""))
+                    return [
+                        {
+                            "title": txt[:80],
+                            "link": f"https://finance.sina.com.cn/7x24/?id={it.get('id', '')}",
+                            "published": t,
+                            "summary_raw": txt,
+                            "source": "新浪财经7x24",
+                            "authority": 0.6,
+                            "hint_categories": [],
+                        }
+                    ]
+            except Exception as e:
+                log.warning("补抓提醒快讯第%d页失败: %s", page, e)
+                break
+        if _time.time() >= deadline or wait_seconds <= 0:
+            return []
+        log.info("提醒快讯尚未发布,60秒后重试补抓")
+        _time.sleep(60)
+
+
+def _fetch_clean(s: str, limit: int = 800) -> str:
+    import re as _re
+
+    txt = _re.sub(r"<[^>]+>", " ", s or "")
+    return _re.sub(r"\s+", " ", txt).strip()[:limit]
 
 
 def _sina_dt(s: str):
