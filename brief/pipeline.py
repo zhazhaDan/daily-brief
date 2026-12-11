@@ -50,14 +50,17 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     window_start, window_end = settings.window.range_for(as_of)
     log.info("简报日期=%s 窗口=[%s, %s) 上海时间", date_str, window_start, window_end)
 
-    # 幂等检查（未 force 且已推送过 → 直接返回）
-    if not force and state.already_sent(settings.state_dir, date_str):
-        log.info("今日(%s)已推送过，幂等跳过", date_str)
-        return {"skipped": True, "date": date_str, "reason": "already_sent"}
-
-    # 时间门禁：小时级 cron 会整天触发，只在当天推送时刻(默认05:00)后才真正生成
+    # 滚动补全模式（5点/6点/8点半多次触发）：
+    # - 无 marker → 首次生成（窗口终点=触发时刻-30min，动态）
+    # - 有 marker 且新窗口终点 > 已生成 → 补全（重新生成+重推）
+    # - 有 marker 且新窗口终点 ≤ 已生成 → 跳过（内容不会变多）
     import os as _os
 
+    if not force and not state.need_regenerate(settings.state_dir, date_str, window_end):
+        log.info("今日(%s)已生成且窗口终点未扩大(≤%s)，跳过", date_str, window_end)
+        return {"skipped": True, "date": date_str, "reason": "window_not_extended"}
+
+    # 时间门禁：只在 05:00 后生成（凌晨前的触发等 5 点档）
     gate_h = int(_os.environ.get("BRIEF_AFTER_HOUR", "5"))
     gate_m = int(_os.environ.get("BRIEF_AFTER_MINUTE", "0"))
     if not dry_run and (as_of.hour, as_of.minute) < (gate_h, gate_m) and _os.environ.get("BRIEF_FORCE", "") != "1":
@@ -87,7 +90,7 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     log.info("深度抓取: %d 条重点新闻获取原文正文", deep_n)
 
     # 3) 日程预告（用全量池 + 07:00 前已公开的约束）
-    schedule_items = schedule.build_schedule(all_items, window_end.date())
+    schedule_items = schedule.build_schedule(all_items, window_end.date(), window_end=window_end)
 
     # 4) LLM 加工（失败自动降级）
     # 成本控制: 先去重 + 规则预筛快照,把候选压到 LLM_CANDIDATES(默认200)再喂 LLM
@@ -134,9 +137,9 @@ def run_daily_brief(settings: Settings, force: bool = False, dry_run: bool = Fal
     else:
         results = push.push_all(settings, subject, md, plain, html)
 
-    # 11) 幂等标记（推送成功与否都写，避免 LLM/网络故障时反复重发；--force 重跑时只在 dry_run 下允许）
+    # 11) 幂等标记（记录窗口终点，供滚动补全判定）
     if not dry_run:
-        state.write_marker(settings.state_dir, date_str, results, len(top), len(schedule_items))
+        state.write_marker(settings.state_dir, date_str, results, len(top), len(schedule_items), window_end=window_end)
 
     return {
         "skipped": False,
