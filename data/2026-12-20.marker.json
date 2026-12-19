@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-20",
+  "sent_at_utc": "2026-12-19T23:05:52.871399+00:00",
+  "push_results": {
+    "mail": false,
+    "telegram": false,
+    "feishu": false,
+    "wecom": false
+  },
+  "n_news": 50,
+  "n_schedule": 0,
+  "window_end": "2026-12-20 06:31:03.319102+08:00"
+}
