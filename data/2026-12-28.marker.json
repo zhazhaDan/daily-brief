@@ -1,6 +1,6 @@
 {
   "date": "2026-12-28",
-  "sent_at_utc": "2026-12-27T22:10:07.914756+00:00",
+  "sent_at_utc": "2026-12-28T00:44:46.462070+00:00",
   "push_results": {
     "mail": false,
     "telegram": false,
@@ -8,6 +8,6 @@
     "wecom": false
   },
   "n_news": 50,
-  "n_schedule": 1,
-  "window_end": "2026-12-28 05:37:48.080030+08:00"
+  "n_schedule": 2,
+  "window_end": "2026-12-28 08:12:25.231986+08:00"
 }
